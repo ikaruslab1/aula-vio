@@ -1,0 +1,79 @@
+@import "tailwindcss";
+
+:root {
+  --bg-canvas: #090a0f;
+  --bg-surface: #11131a;
+  --bg-elevated: #171a24;
+  --bg-hover: #1e2230;
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --text-primary: #f3f4f8;
+  --text-secondary: #a1a8b8;
+  --text-muted: #687083;
+
+  --subject-accent: #3b82f6;
+  --subject-accent-rgb: 59, 130, 246;
+  --subject-accent-fg: #ffffff;
+}
+
+html,
+body {
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  color-scheme: dark;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Clases utilitarias para el color de acento dinámico por materia */
+.btn-accent {
+  background-color: var(--subject-accent);
+  color: var(--subject-accent-fg);
+  transition: filter 150ms ease, transform 120ms ease, box-shadow 150ms ease;
+}
+
+.btn-accent:hover:not(:disabled) {
+  filter: brightness(1.08);
+  box-shadow: 0 0 20px rgba(var(--subject-accent-rgb), 0.35);
+}
+
+.btn-accent:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+.badge-accent {
+  background-color: rgba(var(--subject-accent-rgb), 0.14);
+  color: var(--subject-accent);
+  border: 1px solid rgba(var(--subject-accent-rgb), 0.36);
+}
+
+.card-accent-glow {
+  border-color: rgba(var(--subject-accent-rgb), 0.55);
+  box-shadow:
+    0 0 0 1px rgba(var(--subject-accent-rgb), 0.25),
+    0 12px 36px -10px rgba(var(--subject-accent-rgb), 0.28);
+}
+
+.ring-accent-pulse {
+  border-color: var(--subject-accent);
+  box-shadow: 0 0 0 3px rgba(var(--subject-accent-rgb), 0.25);
+}
+
+/* Scrollbar académico oscuro minimalista */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: #0c0e15;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #252a3a;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #343b52;
+}

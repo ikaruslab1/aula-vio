@@ -1,0 +1,301 @@
+export type UserRole = 'student' | 'professor';
+
+export type QuizPhase = 'idle' | 'countdown' | 'active' | 'results';
+
+export type HandRaiseStatus = 'raised' | 'resolved' | 'cancelled';
+
+export interface UserRow {
+  id: string;
+  account_number: string;
+  first_name: string;
+  paternal_surname: string;
+  maternal_surname: string;
+  group_code: string;
+  role: UserRole;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SessionUser {
+  id: string;
+  account_number: string;
+  first_name: string;
+  paternal_surname: string;
+  maternal_surname: string;
+  group_code: string;
+  role: UserRole;
+}
+
+export interface SubjectRow {
+  id: string;
+  name: string;
+  group_code: string;
+  schedule_days: string[];
+  start_time: string;
+  end_time: string;
+  accent_color: string;
+  professor_id: string;
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface SessionRow {
+  id: string;
+  subject_id: string;
+  title: string;
+  session_date: string; // YYYY-MM-DD
+  start_time: string; // HH:mm:ss or HH:mm
+  end_time: string; // HH:mm:ss or HH:mm
+  google_slides_url: string | null;
+  pdf_storage_path: string | null;
+  pdf_public_url: string | null;
+  total_slides: number;
+  is_live: boolean;
+  has_ended: boolean;
+  current_slide_index: number;
+  active_quiz_id: string | null;
+  quiz_phase: QuizPhase;
+  quiz_started_at: string | null;
+  quiz_ends_at: string | null;
+  created_at: string;
+}
+
+export interface SessionWithSubject extends SessionRow {
+  subject: SubjectRow;
+}
+
+export interface SessionResourceRow {
+  id: string;
+  session_id: string;
+  title: string;
+  url: string;
+  sort_order: number;
+  created_at: string;
+}
+
+export interface QuizRow {
+  id: string;
+  session_id: string;
+  after_slide_index: number;
+  title: string;
+  time_limit_seconds: number;
+  sort_order: number;
+  was_triggered: boolean;
+  created_at: string;
+}
+
+export interface QuizQuestionRow {
+  id: string;
+  quiz_id: string;
+  prompt: string;
+  sort_order: number;
+}
+
+export interface QuizOptionRow {
+  id: string;
+  question_id: string;
+  label: string;
+  is_correct: boolean;
+  sort_order: number;
+}
+
+export interface QuizOptionPublic {
+  id: string;
+  question_id: string;
+  label: string;
+  sort_order: number;
+}
+
+export interface QuizQuestionPublic extends QuizQuestionRow {
+  options: QuizOptionPublic[];
+}
+
+export interface QuizQuestionWithAnswers extends QuizQuestionRow {
+  options: QuizOptionRow[];
+}
+
+export interface QuizFull extends QuizRow {
+  questions: QuizQuestionWithAnswers[];
+}
+
+export interface QuizPublic extends QuizRow {
+  questions: QuizQuestionPublic[];
+}
+
+export interface QuizSubmissionRow {
+  id: string;
+  quiz_id: string;
+  session_id: string;
+  student_id: string;
+  answers: Record<string, string>; // question_id -> option_id
+  correct_count: number;
+  total_questions: number;
+  score_percentage: number;
+  elapsed_ms: number;
+  submitted_at: string;
+}
+
+export interface SessionMessageRow {
+  id: string;
+  session_id: string;
+  user_id: string;
+  content: string;
+  is_deleted: boolean;
+  created_at: string;
+}
+
+export interface SessionMessageWithAuthor extends SessionMessageRow {
+  author_name: string;
+  author_role: UserRole;
+  author_group: string;
+}
+
+export interface HandRaiseRow {
+  id: string;
+  session_id: string;
+  student_id: string;
+  status: HandRaiseStatus;
+  raised_at: string;
+  resolved_at: string | null;
+}
+
+export interface HandRaiseWithStudent extends HandRaiseRow {
+  student_name: string;
+  account_number: string;
+  group_code: string;
+}
+
+// ============================================================================
+// Tiempo real (Broadcast + Presence)
+// ============================================================================
+export interface PresenceParticipant {
+  userId: string;
+  accountNumber: string;
+  fullName: string;
+  groupCode: string;
+  role: UserRole;
+  joinedAt: string;
+}
+
+export interface SessionStateBroadcastPayload {
+  session_id: string;
+  is_live: boolean;
+  has_ended: boolean;
+  current_slide_index: number;
+  active_quiz_id: string | null;
+  quiz_phase: QuizPhase;
+  quiz_started_at: string | null;
+  quiz_ends_at: string | null;
+  server_now: string;
+}
+
+export interface QuizSubmissionBroadcastPayload {
+  session_id: string;
+  quiz_id: string;
+  submitted_count: number;
+  server_now: string;
+}
+
+export interface HandRaiseBroadcastPayload {
+  action: 'raised' | 'resolved' | 'cancelled';
+  hand_raise: HandRaiseWithStudent;
+  server_now: string;
+}
+
+export interface ChatBroadcastPayload {
+  action: 'created' | 'deleted';
+  message: SessionMessageWithAuthor;
+  server_now: string;
+}
+
+// ============================================================================
+// Dashboard Post-Quiz y Modo Repaso
+// ============================================================================
+export interface LeaderboardEntry {
+  rank: number;
+  student_id: string;
+  student_name: string;
+  group_code: string;
+  correct_count: number;
+  total_questions: number;
+  score_percentage: number;
+  elapsed_ms: number;
+}
+
+export interface QuestionBreakdownStat {
+  question_id: string;
+  prompt: string;
+  sort_order: number;
+  correct_option_id: string;
+  correct_option_label: string;
+  correct_count: number;
+  incorrect_count: number;
+  correct_percentage: number;
+  incorrect_percentage: number;
+}
+
+export interface PersonalQuestionReview {
+  question_id: string;
+  prompt: string;
+  sort_order: number;
+  selected_option_id: string | null;
+  selected_option_label: string | null;
+  correct_option_id: string;
+  correct_option_label: string;
+  is_correct: boolean;
+  options: QuizOptionRow[];
+}
+
+export interface PersonalQuizSummary {
+  participated: boolean;
+  correct_count: number;
+  total_questions: number;
+  score_percentage: number;
+  elapsed_ms: number | null;
+  submitted_at: string | null;
+  questions: PersonalQuestionReview[];
+}
+
+export interface QuizResultsDashboardData {
+  quiz: QuizRow;
+  total_submissions: number;
+  average_elapsed_ms: number;
+  group_total_correct: number;
+  group_total_incorrect: number;
+  group_correct_percentage: number;
+  group_incorrect_percentage: number;
+  top_three: LeaderboardEntry[];
+  question_breakdown: QuestionBreakdownStat[];
+  personal: PersonalQuizSummary | null; // null en proyector o profesor
+}
+
+// ============================================================================
+// Reportes acumulados e historial CSV
+// ============================================================================
+export interface StudentReportRow {
+  student_id: string;
+  account_number: string;
+  first_name: string;
+  paternal_surname: string;
+  maternal_surname: string;
+  full_name: string;
+  group_code: string;
+  quizzes_answered: number;
+  average_score_percentage: number;
+  total_correct_answers: number;
+  total_questions_answered: number;
+  average_elapsed_ms: number;
+  chat_participations: number;
+  hand_raises_count: number;
+}
+
+export function formatFullName(user: {
+  first_name: string;
+  paternal_surname: string;
+  maternal_surname: string;
+}): string {
+  return [user.first_name, user.paternal_surname, user.maternal_surname]
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .join(' ');
+}
