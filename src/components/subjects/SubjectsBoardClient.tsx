@@ -1,7 +1,6 @@
 'use client';
 
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import { useMemo, useState, type FormEvent } from 'react';
 import {
   AlertCircle,
@@ -67,7 +66,6 @@ export function SubjectsBoardClient({
   initialSubjects,
   todayWeekday,
 }: SubjectsBoardClientProps) {
-  const router = useRouter();
   const isProfessor = user.role === 'professor';
   const [subjects, setSubjects] = useState<SubjectWithMeta[]>(initialSubjects);
   const [loggingOut, setLoggingOut] = useState(false);
@@ -120,7 +118,7 @@ export function SubjectsBoardClient({
     setLoggingOut(true);
     try {
       await fetch('/api/auth/logout', { method: 'POST' });
-      router.push('/');
+      window.location.assign('/');
     } catch {
       window.location.href = '/api/auth/logout';
     }

@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { usePathname, useRouter } from 'next/navigation';
+import { usePathname } from 'next/navigation';
 import { useState } from 'react';
 import {
   BarChart3,
@@ -19,7 +19,6 @@ interface AppTopbarProps {
 
 export function AppTopbar({ user }: AppTopbarProps) {
   const pathname = usePathname();
-  const router = useRouter();
   const [loggingOut, setLoggingOut] = useState(false);
 
   const isProfessor = user.role === 'professor';
@@ -28,8 +27,7 @@ export function AppTopbar({ user }: AppTopbarProps) {
     setLoggingOut(true);
     try {
       await fetch('/api/auth/logout', { method: 'POST' });
-      router.push('/');
-      router.refresh();
+      window.location.assign('/');
     } catch {
       window.location.href = '/api/auth/logout';
     }

@@ -2,7 +2,6 @@
 
 import dynamic from 'next/dynamic';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { useRouter } from 'next/navigation';
 import {
   AlertCircle,
   ArrowRight,
@@ -57,7 +56,6 @@ const SHIRO_STUDY_QUOTES = [
 ] as const;
 
 export function AuthPortal() {
-  const router = useRouter();
   const [activeTab, setActiveTab] = useState<'login' | 'register'>('login');
   const [tabDirection, setTabDirection] = useState<'left' | 'right' | null>(
     null
@@ -224,13 +222,11 @@ export function AuthPortal() {
       if (data.status === 'professor_pin_required') {
         setShowProfessorPin(true);
         setProfessorPin('');
-        router.prefetch('/materias');
         return;
       }
 
       if (data.status === 'found_student' && data.student) {
         setPendingStudent(data.student as LookupStudentPreview);
-        router.prefetch('/materias');
         return;
       }
 
@@ -244,10 +240,21 @@ export function AuthPortal() {
     }
   }
 
+  function navigateAfterAuth(redirectTo: unknown) {
+    const target =
+      typeof redirectTo === 'string' &&
+      redirectTo.startsWith('/') &&
+      !redirectTo.startsWith('//')
+        ? redirectTo
+        : '/materias';
+    window.location.assign(target);
+  }
+
   async function handleProfessorPinSubmit(e: FormEvent) {
     e.preventDefault();
     setLoginError(null);
     setPinLoading(true);
+    let navigating = false;
 
     try {
       const res = await fetch('/api/auth/login-professor', {
@@ -265,11 +272,14 @@ export function AuthPortal() {
         return;
       }
 
-      router.push(data.redirectTo || '/materias');
+      navigating = true;
+      navigateAfterAuth(data.redirectTo);
     } catch {
       setLoginError('Error de red al validar el PIN docente.');
     } finally {
-      setPinLoading(false);
+      if (!navigating) {
+        setPinLoading(false);
+      }
     }
   }
 
@@ -277,6 +287,7 @@ export function AuthPortal() {
     if (!pendingStudent) return;
     setConfirmLoading(true);
     setLoginError(null);
+    let navigating = false;
 
     try {
       const res = await fetch('/api/auth/confirm-student', {
@@ -292,12 +303,15 @@ export function AuthPortal() {
         return;
       }
 
-      router.push(data.redirectTo || '/materias');
+      navigating = true;
+      navigateAfterAuth(data.redirectTo);
     } catch {
       setPendingStudent(null);
       setLoginError('Error de conexión al confirmar tu identidad.');
     } finally {
-      setConfirmLoading(false);
+      if (!navigating) {
+        setConfirmLoading(false);
+      }
     }
   }
 
@@ -305,6 +319,7 @@ export function AuthPortal() {
     e.preventDefault();
     setRegisterError(null);
     setRegisterLoading(true);
+    let navigating = false;
 
     try {
       const res = await fetch('/api/auth/register', {
@@ -325,11 +340,14 @@ export function AuthPortal() {
         return;
       }
 
-      router.push(data.redirectTo || '/materias');
+      navigating = true;
+      navigateAfterAuth(data.redirectTo);
     } catch {
       setRegisterError('Error de red al registrar la cuenta.');
     } finally {
-      setRegisterLoading(false);
+      if (!navigating) {
+        setRegisterLoading(false);
+      }
     }
   }
 

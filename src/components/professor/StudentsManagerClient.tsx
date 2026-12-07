@@ -1,7 +1,6 @@
 'use client';
 
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import { useMemo, useState, type FormEvent } from 'react';
 import {
   AlertCircle,
@@ -38,7 +37,6 @@ export function StudentsManagerClient({
   allSubjects,
   initialStudents,
 }: StudentsManagerClientProps) {
-  const router = useRouter();
   const [students, setStudents] = useState<UserRow[]>(initialStudents);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedGroup, setSelectedGroup] = useState<string>('ALL');
@@ -86,7 +84,7 @@ export function StudentsManagerClient({
     setLoggingOut(true);
     try {
       await fetch('/api/auth/logout', { method: 'POST' });
-      router.push('/');
+      window.location.assign('/');
     } catch {
       window.location.href = '/api/auth/logout';
     }

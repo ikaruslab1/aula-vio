@@ -208,7 +208,7 @@ export function SubjectSessionsClient({
     setLoggingOut(true);
     try {
       await fetch('/api/auth/logout', { method: 'POST' });
-      router.push('/');
+      window.location.assign('/');
     } catch {
       window.location.href = '/api/auth/logout';
     }

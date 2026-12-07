@@ -1,7 +1,6 @@
 'use client';
 
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
 import {
   Download,
@@ -55,7 +54,6 @@ export function ReportsDashboardClient({
   students,
   initialRows,
 }: ReportsDashboardClientProps) {
-  const router = useRouter();
   const [rows, setRows] = useState<StudentReportRow[]>(initialRows);
   const [subjectId, setSubjectId] = useState<string>('ALL');
   const [sessionId, setSessionId] = useState<string>('ALL');
@@ -183,7 +181,7 @@ export function ReportsDashboardClient({
     setLoggingOut(true);
     try {
       await fetch('/api/auth/logout', { method: 'POST' });
-      router.push('/');
+      window.location.assign('/');
     } catch {
       window.location.href = '/api/auth/logout';
     }
