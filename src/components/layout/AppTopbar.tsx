@@ -6,11 +6,11 @@ import { useState } from 'react';
 import {
   BarChart3,
   BookOpen,
-  GraduationCap,
   LogOut,
   ShieldCheck,
   Users,
 } from 'lucide-react';
+import { ShiroLogo } from '@/components/brand/ShiroLogo';
 import { formatFullName, type SessionUser } from '@/types/database';
 
 interface AppTopbarProps {
@@ -41,13 +41,18 @@ export function AppTopbar({ user }: AppTopbarProps) {
         <div className="flex items-center gap-6">
           <Link
             href="/materias"
-            className="flex items-center gap-2.5 text-sm font-semibold tracking-tight text-white transition hover:opacity-90"
+            className="group flex items-center gap-2.5 text-sm font-semibold tracking-tight text-white transition hover:opacity-90"
           >
-            <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/15 bg-[#161924] text-blue-400">
-              <GraduationCap className="h-4 w-4" />
+            <span className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/15 bg-zinc-950">
+              <ShiroLogo className="h-6 w-6" aria-hidden="true" />
             </span>
-            <span>
-              Aula en Vivo <span className="text-zinc-400">UNAM</span>
+            <span className="flex flex-col leading-tight">
+              <span className="text-sm font-semibold tracking-tight text-white">
+                Shiro-03
+              </span>
+              <span className="hidden text-[11px] font-normal text-zinc-400 sm:block">
+                Aula interactiva en tiempo real
+              </span>
             </span>
           </Link>
 

@@ -15,7 +15,7 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: 'Aula en Vivo UNAM · Seguimiento Interactivo de Clases',
+  title: 'Shiro-03 · Aula interactiva en tiempo real',
   description:
     'Plataforma universitaria en tiempo real para presentaciones sincronizadas, quizzes interactivos, participación y analítica académica.',
 };

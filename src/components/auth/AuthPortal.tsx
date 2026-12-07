@@ -1,12 +1,11 @@
 'use client';
 
-import { useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   AlertCircle,
   ArrowRight,
   CheckCircle2,
-  GraduationCap,
   KeyRound,
   Loader2,
   UserCheck,
@@ -14,6 +13,8 @@ import {
   X,
 } from 'lucide-react';
 import { formatFullName } from '@/types/database';
+import { ShiroLogo } from '@/components/brand/ShiroLogo';
+import AeroShards from './AeroShards';
 
 interface LookupStudentPreview {
   id: string;
@@ -24,9 +25,53 @@ interface LookupStudentPreview {
   group_code: string;
 }
 
+const HERO_CAROUSEL_ITEMS = [
+  'Seguimiento de clases en tiempo real con presentaciones sincronizadas.',
+  'Quizzes interactivos y evaluación universitaria en una sola plataforma.',
+  'Estadísticas en tiempo real de resultados de evaluación.',
+] as const;
+
+const WELCOME_WORDS = ['Bienvenido', 'Bienvenida', 'Bienvenide'] as const;
+
+const SHIRO_STUDY_QUOTES = [
+  '¿10 segundos viéndome brincar? ¡A estudiar!',
+  'Brinco bonito, pero no paso exámenes por ti.',
+  'Tu promedio llora mientras me haces hover.',
+  'Oye… ¿y si mejor entras a tu clase?',
+  'Si estudiar diera XP, ya serías nivel 100. ¡Dale!',
+  'Me halagas, pero esos apuntes no se leen solos.',
+  '¡Ey! Suelta el mouse y abre tu sesión.',
+  'Spoiler: verme saltar no viene en el examen.',
+  '¿Procrastinando con un gato cúbico? Clásico.',
+  '¡Ándale! Inicia sesión antes de que pase lista.',
+] as const;
+
 export function AuthPortal() {
   const router = useRouter();
   const [activeTab, setActiveTab] = useState<'login' | 'register'>('login');
+  const [tabDirection, setTabDirection] = useState<'left' | 'right' | null>(
+    null
+  );
+  const [isDesktop, setIsDesktop] = useState(false);
+  const [webGpuFailed, setWebGpuFailed] = useState(false);
+
+  // Estado: Carrusel de género para "Bienvenido/a/e de vuelta" (cada 8s)
+  const [welcomeIndex, setWelcomeIndex] = useState(0);
+  const [prevWelcomeIndex, setPrevWelcomeIndex] = useState<number | null>(null);
+
+  // Estado: Carrusel vertical de texto (sección izquierda)
+  const [carouselIndex, setCarouselIndex] = useState(0);
+  const [prevCarouselIndex, setPrevCarouselIndex] = useState<number | null>(
+    null
+  );
+
+  // Estado: Caja de diálogo de Shiro-03 al mantener hover > 10s
+  const [shiroQuote, setShiroQuote] = useState<string | null>(null);
+  const [showShiroBubble, setShowShiroBubble] = useState(false);
+  const hoverDelayRef = useRef<number | null>(null);
+  const repeatIntervalRef = useRef<number | null>(null);
+  const hideBubbleRef = useRef<number | null>(null);
+  const lastQuoteIndexRef = useRef<number>(-1);
 
   // Estado: Iniciar sesión
   const [loginAccount, setLoginAccount] = useState('');
@@ -52,6 +97,86 @@ export function AuthPortal() {
   const [groupCode, setGroupCode] = useState('');
   const [registerLoading, setRegisterLoading] = useState(false);
   const [registerError, setRegisterError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const mediaQuery = window.matchMedia('(min-width: 1024px)');
+    const handleChange = () => setIsDesktop(mediaQuery.matches);
+    handleChange();
+    mediaQuery.addEventListener('change', handleChange);
+    return () => mediaQuery.removeEventListener('change', handleChange);
+  }, []);
+
+  useEffect(() => {
+    const interval = window.setInterval(() => {
+      setWelcomeIndex((current) => {
+        setPrevWelcomeIndex(current);
+        return (current + 1) % WELCOME_WORDS.length;
+      });
+    }, 8000);
+    return () => window.clearInterval(interval);
+  }, []);
+
+  useEffect(() => {
+    if (!isDesktop) return;
+    const interval = window.setInterval(() => {
+      setCarouselIndex((current) => {
+        setPrevCarouselIndex(current);
+        return (current + 1) % HERO_CAROUSEL_ITEMS.length;
+      });
+    }, 4500);
+    return () => window.clearInterval(interval);
+  }, [isDesktop]);
+
+  const clearShiroTimers = useCallback(() => {
+    if (hoverDelayRef.current !== null) {
+      window.clearTimeout(hoverDelayRef.current);
+      hoverDelayRef.current = null;
+    }
+    if (repeatIntervalRef.current !== null) {
+      window.clearInterval(repeatIntervalRef.current);
+      repeatIntervalRef.current = null;
+    }
+    if (hideBubbleRef.current !== null) {
+      window.clearTimeout(hideBubbleRef.current);
+      hideBubbleRef.current = null;
+    }
+  }, []);
+
+  const showRandomShiroQuote = useCallback(() => {
+    let nextIndex = Math.floor(Math.random() * SHIRO_STUDY_QUOTES.length);
+    if (nextIndex === lastQuoteIndexRef.current) {
+      nextIndex = (nextIndex + 1) % SHIRO_STUDY_QUOTES.length;
+    }
+    lastQuoteIndexRef.current = nextIndex;
+    setShiroQuote(SHIRO_STUDY_QUOTES[nextIndex]);
+    setShowShiroBubble(true);
+
+    if (hideBubbleRef.current !== null) {
+      window.clearTimeout(hideBubbleRef.current);
+    }
+    hideBubbleRef.current = window.setTimeout(() => {
+      setShowShiroBubble(false);
+    }, 6000);
+  }, []);
+
+  const handleShiroMouseEnter = useCallback(() => {
+    clearShiroTimers();
+    hoverDelayRef.current = window.setTimeout(() => {
+      showRandomShiroQuote();
+      repeatIntervalRef.current = window.setInterval(() => {
+        showRandomShiroQuote();
+      }, 15000);
+    }, 10000);
+  }, [clearShiroTimers, showRandomShiroQuote]);
+
+  const handleShiroMouseLeave = useCallback(() => {
+    clearShiroTimers();
+    setShowShiroBubble(false);
+  }, [clearShiroTimers]);
+
+  useEffect(() => {
+    return () => clearShiroTimers();
+  }, [clearShiroTimers]);
 
   async function handleLookupSubmit(e: FormEvent) {
     e.preventDefault();
@@ -177,7 +302,6 @@ export function AuthPortal() {
         return;
       }
 
-      // Al registrarse inicia sesión automáticamente sin mostrar modal de confirmación
       router.push(data.redirectTo || '/materias');
       router.refresh();
     } catch {
@@ -187,366 +311,596 @@ export function AuthPortal() {
     }
   }
 
+  function switchTab(nextTab: 'login' | 'register') {
+    if (nextTab === activeTab) return;
+    setTabDirection(nextTab === 'register' ? 'left' : 'right');
+    setActiveTab(nextTab);
+    if (nextTab === 'register') {
+      setShowProfessorPin(false);
+    }
+    setLoginError(null);
+    setRegisterError(null);
+  }
+
   function switchToRegisterWithAccount(prefillAccount: string) {
     setRegisterAccount(prefillAccount);
     setNotFoundAccount(null);
     setLoginError(null);
+    setTabDirection('left');
     setActiveTab('register');
   }
 
   return (
-    <div className="relative flex min-h-screen flex-col items-center justify-center overflow-hidden bg-[#090A0F] px-4 py-12">
-      {/* Iluminación ambiental académica sutil */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute -top-40 left-1/2 h-96 w-[38rem] -translate-x-1/2 rounded-full bg-blue-600/10 blur-3xl"
-      />
-
-      <div className="relative z-10 w-full max-w-md">
-        <div className="mb-8 text-center">
-          <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-2xl border border-white/12 bg-[#131621] text-blue-400 shadow-lg">
-            <GraduationCap className="h-6 w-6" />
-          </div>
-          <h1 className="text-2xl font-semibold tracking-tight text-white">
-            Aula Interactiva en Vivo
-          </h1>
-          <p className="mt-1.5 text-sm text-zinc-400">
-            Seguimiento de clases, presentaciones sincronizadas y evaluación universitaria
-          </p>
-        </div>
-
-        <div className="rounded-2xl border border-white/10 bg-[#11131A]/95 p-6 shadow-2xl backdrop-blur-xl sm:p-7">
-          {/* Selector de pestañas */}
-          <div
-            role="tablist"
-            aria-label="Acceso o registro"
-            className="mb-6 grid grid-cols-2 rounded-xl border border-white/8 bg-[#0B0D13] p-1"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'login'}
-              onClick={() => {
-                setActiveTab('login');
-                setLoginError(null);
-                setRegisterError(null);
-              }}
-              className={`rounded-lg py-2.5 text-sm font-medium transition ${
-                activeTab === 'login'
-                  ? 'bg-[#1B1F2E] text-white shadow-sm'
-                  : 'text-zinc-400 hover:text-zinc-200'
-              }`}
-            >
-              Iniciar sesión
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'register'}
-              onClick={() => {
-                setActiveTab('register');
-                setShowProfessorPin(false);
-                setLoginError(null);
-                setRegisterError(null);
-              }}
-              className={`rounded-lg py-2.5 text-sm font-medium transition ${
-                activeTab === 'register'
-                  ? 'bg-[#1B1F2E] text-white shadow-sm'
-                  : 'text-zinc-400 hover:text-zinc-200'
-              }`}
-            >
-              Registrarse
-            </button>
-          </div>
-
-          {activeTab === 'login' ? (
-            !showProfessorPin ? (
-              <form onSubmit={handleLookupSubmit} className="space-y-5">
-                <div>
-                  <label
-                    htmlFor="login-account"
-                    className="mb-2 block text-xs font-medium uppercase tracking-wider text-zinc-400"
-                  >
-                    Número de cuenta UNAM
-                  </label>
-                  <input
-                    id="login-account"
-                    type="text"
-                    inputMode="numeric"
-                    autoComplete="username"
-                    placeholder="Ej. 319012345"
-                    value={loginAccount}
-                    onChange={(e) => {
-                      setLoginAccount(e.target.value);
-                      setLoginError(null);
-                      setNotFoundAccount(null);
-                    }}
-                    className="w-full rounded-xl border border-white/12 bg-[#0B0D13] px-4 py-3 font-mono text-base tracking-wider text-white placeholder-zinc-600 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20"
-                    required
-                  />
-                  <p className="mt-2 text-xs text-zinc-500">
-                    Ingresa tus 9 dígitos numéricos sin espacios ni guiones.
-                  </p>
-                </div>
-
-                {loginError && (
-                  <div className="flex items-start gap-2.5 rounded-xl border border-red-500/30 bg-red-500/10 p-3.5 text-sm text-red-200">
-                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-400" />
-                    <span>{loginError}</span>
-                  </div>
-                )}
-
-                {notFoundAccount && (
-                  <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-100">
-                    <p className="font-medium text-amber-200">
-                      Cuenta no registrada aún
-                    </p>
-                    <p className="mt-1 text-xs text-amber-200/80">
-                      El número de cuenta{' '}
-                      <span className="font-mono font-semibold">
-                        {notFoundAccount}
-                      </span>{' '}
-                      todavía no está dado de alta en la plataforma.
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        switchToRegisterWithAccount(notFoundAccount)
-                      }
-                      className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-amber-400/20 px-3 py-1.5 text-xs font-semibold text-amber-200 transition hover:bg-amber-400/30"
-                    >
-                      <UserPlus className="h-3.5 w-3.5" />
-                      Completar mi registro ahora
-                    </button>
-                  </div>
-                )}
-
-                <button
-                  type="submit"
-                  disabled={loginLoading}
-                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-3 text-sm font-semibold text-white transition hover:bg-blue-500 disabled:opacity-50"
-                >
-                  {loginLoading ? (
-                    <>
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                      Verificando...
-                    </>
-                  ) : (
-                    <>
-                      Siguiente
-                      <ArrowRight className="h-4 w-4" />
-                    </>
-                  )}
-                </button>
-              </form>
-            ) : (
-              /* Flujo exclusivo de PIN docente para cuenta 922609 */
-              <form onSubmit={handleProfessorPinSubmit} className="space-y-5">
-                <div className="rounded-xl border border-amber-500/25 bg-amber-500/8 p-3.5">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold uppercase tracking-wider text-amber-300">
-                      Acceso Docente Verificado
-                    </span>
-                    <span className="font-mono text-xs text-amber-200/80">
-                      Cuenta {loginAccount}
-                    </span>
-                  </div>
-                  <p className="mt-1 text-xs text-zinc-400">
-                    Ingresa tu PIN numérico de seguridad para abrir el panel de profesor.
-                  </p>
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="professor-pin"
-                    className="mb-2 block text-xs font-medium uppercase tracking-wider text-zinc-400"
-                  >
-                    PIN de Profesor (4 dígitos)
-                  </label>
-                  <div className="relative">
-                    <KeyRound className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
-                    <input
-                      id="professor-pin"
-                      type="password"
-                      inputMode="numeric"
-                      maxLength={8}
-                      autoFocus
-                      placeholder="••••"
-                      value={professorPin}
-                      onChange={(e) => {
-                        setProfessorPin(e.target.value);
-                        setLoginError(null);
-                      }}
-                      className="w-full rounded-xl border border-white/12 bg-[#0B0D13] py-3 pl-10 pr-4 font-mono text-lg tracking-[0.35em] text-white placeholder-zinc-600 outline-none transition focus:border-amber-400 focus:ring-2 focus:ring-amber-400/20"
-                      required
-                    />
-                  </div>
-                </div>
-
-                {loginError && (
-                  <div className="flex items-start gap-2.5 rounded-xl border border-red-500/30 bg-red-500/10 p-3.5 text-sm text-red-200">
-                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-400" />
-                    <span>{loginError}</span>
-                  </div>
-                )}
-
-                <div className="flex gap-3">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowProfessorPin(false);
-                      setProfessorPin('');
-                      setLoginError(null);
-                    }}
-                    className="w-1/3 rounded-xl border border-white/10 bg-[#161925] px-3 py-3 text-sm font-medium text-zinc-300 transition hover:bg-white/10"
-                  >
-                    Atrás
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={pinLoading}
-                    className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-amber-500 px-4 py-3 text-sm font-semibold text-zinc-950 transition hover:bg-amber-400 disabled:opacity-50"
-                  >
-                    {pinLoading ? (
-                      <>
-                        <Loader2 className="h-4 w-4 animate-spin" />
-                        Validando PIN...
-                      </>
-                    ) : (
-                      'Ingresar como profesor'
-                    )}
-                  </button>
-                </div>
-              </form>
-            )
+    <div className="relative min-h-screen w-full bg-white lg:h-screen lg:overflow-hidden lg:bg-black">
+      {/* Animación WebGPU en todo el fondo (solo en escritorio; desactivada en móvil) */}
+      {isDesktop && (
+        <div className="fixed inset-0 z-0 bg-black">
+          {!webGpuFailed ? (
+            <AeroShards
+              shardColor="#797979"
+              accentColor="#000000"
+              placement="left"
+              material="glass"
+              markers="plus"
+              count={450}
+              depthOfField={1}
+              vignette={0.29}
+              mouseInteraction
+              pulseOnClick
+              holdToGather
+              shardSize={0.67}
+              spread={1.2}
+              billow={1.92}
+              speed={0.34}
+              scale={0.98}
+              glow={1.5}
+              grain={0.05}
+              mouseStrength={1}
+              parallax={1}
+              onError={() => setWebGpuFailed(true)}
+            />
           ) : (
-            /* Pestaña Registrarse */
-            <form onSubmit={handleRegisterSubmit} className="space-y-4">
-              <div>
-                <label
-                  htmlFor="reg-first-name"
-                  className="mb-1.5 block text-xs font-medium text-zinc-300"
-                >
-                  Nombre(s) *
-                </label>
-                <input
-                  id="reg-first-name"
-                  type="text"
-                  placeholder="Ej. María Fernanda"
-                  value={firstName}
-                  onChange={(e) => setFirstName(e.target.value)}
-                  className="w-full rounded-xl border border-white/12 bg-[#0B0D13] px-3.5 py-2.5 text-sm text-white placeholder-zinc-600 outline-none transition focus:border-blue-500"
-                  required
+            <div
+              aria-hidden="true"
+              className="h-full w-full bg-[radial-gradient(ellipse_at_28%_30%,rgba(121,121,121,0.22),transparent_60%),linear-gradient(180deg,#050505_0%,#000000_100%)]"
+            />
+          )}
+        </div>
+      )}
+
+      {/* Contenido en dos secciones sobre el fondo animado */}
+      <div className="relative z-10 flex min-h-screen w-full lg:h-screen">
+        {/* Sección izquierda (6/10) transparente para lucir la animación en fondo negro */}
+        <section
+          aria-label="Presentación de Shiro-03"
+          className="pointer-events-none hidden lg:flex lg:w-[60%] lg:flex-col lg:items-center lg:justify-end lg:px-12 lg:pb-16"
+        >
+          <div className="flex w-full max-w-md flex-col items-center text-center">
+            <div className="relative mb-6">
+              {/* Caja de diálogo de Shiro-03 tras >10s de hover */}
+              <div
+                role="status"
+                aria-live="polite"
+                className={`pointer-events-none absolute bottom-full left-1/2 z-20 mb-3.5 w-64 -translate-x-1/2 rounded-2xl border border-zinc-200/80 bg-white px-4 py-2.5 text-center text-xs font-medium leading-snug text-zinc-900 shadow-2xl transition-all duration-500 ease-out ${
+                  showShiroBubble && shiroQuote
+                    ? 'translate-y-0 scale-100 opacity-100'
+                    : 'translate-y-2 scale-95 opacity-0'
+                }`}
+              >
+                <span>{shiroQuote ?? ''}</span>
+                <span
+                  aria-hidden="true"
+                  className="absolute -bottom-1.5 left-1/2 h-3 w-3 -translate-x-1/2 rotate-45 border-b border-r border-zinc-200/80 bg-white"
                 />
               </div>
 
-              <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
-                <div>
-                  <label
-                    htmlFor="reg-paternal"
-                    className="mb-1.5 block text-xs font-medium text-zinc-300"
-                  >
-                    Apellido paterno *
-                  </label>
-                  <input
-                    id="reg-paternal"
-                    type="text"
-                    placeholder="Ej. Hernández"
-                    value={paternalSurname}
-                    onChange={(e) => setPaternalSurname(e.target.value)}
-                    className="w-full rounded-xl border border-white/12 bg-[#0B0D13] px-3.5 py-2.5 text-sm text-white placeholder-zinc-600 outline-none transition focus:border-blue-500"
-                    required
-                  />
-                </div>
-                <div>
-                  <label
-                    htmlFor="reg-maternal"
-                    className="mb-1.5 block text-xs font-medium text-zinc-300"
-                  >
-                    Apellido materno *
-                  </label>
-                  <input
-                    id="reg-maternal"
-                    type="text"
-                    placeholder="Ej. López"
-                    value={maternalSurname}
-                    onChange={(e) => setMaternalSurname(e.target.value)}
-                    className="w-full rounded-xl border border-white/12 bg-[#0B0D13] px-3.5 py-2.5 text-sm text-white placeholder-zinc-600 outline-none transition focus:border-blue-500"
-                    required
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-5">
-                <div className="sm:col-span-3">
-                  <label
-                    htmlFor="reg-account"
-                    className="mb-1.5 block text-xs font-medium text-zinc-300"
-                  >
-                    Número de cuenta UNAM (9 dígitos) *
-                  </label>
-                  <input
-                    id="reg-account"
-                    type="text"
-                    inputMode="numeric"
-                    placeholder="319012345"
-                    value={registerAccount}
-                    onChange={(e) => setRegisterAccount(e.target.value)}
-                    className="w-full rounded-xl border border-white/12 bg-[#0B0D13] px-3.5 py-2.5 font-mono text-sm tracking-wider text-white placeholder-zinc-600 outline-none transition focus:border-blue-500"
-                    required
-                  />
-                </div>
-
-                <div className="sm:col-span-2">
-                  <label
-                    htmlFor="reg-group"
-                    className="mb-1.5 block text-xs font-medium text-zinc-300"
-                  >
-                    Grupo *
-                  </label>
-                  <input
-                    id="reg-group"
-                    type="text"
-                    placeholder="Ej. 1501"
-                    value={groupCode}
-                    onChange={(e) => setGroupCode(e.target.value)}
-                    className="w-full rounded-xl border border-white/12 bg-[#0B0D13] px-3.5 py-2.5 font-mono text-sm uppercase text-white placeholder-zinc-600 outline-none transition focus:border-blue-500"
-                    required
-                  />
-                </div>
-              </div>
-
-              <p className="rounded-lg border border-white/6 bg-white/[0.02] px-3 py-2 text-[11px] leading-relaxed text-zinc-400">
-                Verifica cuidadosamente tus datos y grupo antes de continuar. Una vez registrado, solo el profesor podrá modificar tu información.
-              </p>
-
-              {registerError && (
-                <div className="flex items-start gap-2.5 rounded-xl border border-red-500/30 bg-red-500/10 p-3.5 text-sm text-red-200">
-                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-400" />
-                  <span>{registerError}</span>
-                </div>
-              )}
-
-              <button
-                type="submit"
-                disabled={registerLoading}
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-3 text-sm font-semibold text-white transition hover:bg-blue-500 disabled:opacity-50"
+              <div
+                onMouseEnter={handleShiroMouseEnter}
+                onMouseLeave={handleShiroMouseLeave}
+                className="index-zoom-in group pointer-events-auto flex h-16 w-16 cursor-pointer items-center justify-center rounded-2xl border border-white/15 bg-zinc-900/75 text-white shadow-2xl backdrop-blur-md"
               >
-                {registerLoading ? (
-                  <>
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    Creando cuenta...
-                  </>
+                <ShiroLogo className="h-11 w-11" aria-hidden="true" />
+              </div>
+            </div>
+
+            <h1 className="text-3xl font-semibold tracking-tight text-white xl:text-4xl">
+              <span
+                className="index-fade-up block"
+                style={{ animationDelay: '120ms' }}
+              >
+                Shiro-03
+              </span>
+              <span
+                className="index-fade-up mt-1.5 block text-lg font-medium text-zinc-400 xl:text-xl"
+                style={{ animationDelay: '240ms' }}
+              >
+                Aula interactiva en tiempo real
+              </span>
+            </h1>
+
+            {/* Carrusel vertical de textos con fade out */}
+            <div
+              className="index-fade-up relative mt-3.5 h-12 w-full overflow-hidden"
+              style={{ animationDelay: '360ms' }}
+            >
+              {HERO_CAROUSEL_ITEMS.map((item, index) => {
+                const isActive = index === carouselIndex;
+                const isLeaving = index === prevCarouselIndex && !isActive;
+
+                return (
+                  <p
+                    key={item}
+                    aria-hidden={!isActive}
+                    className={`absolute inset-0 flex items-center justify-center px-2 text-sm leading-relaxed text-zinc-400 ${
+                      isActive
+                        ? 'translate-y-0 opacity-100 transition-all duration-500 ease-out'
+                        : isLeaving
+                          ? '-translate-y-4 opacity-0 transition-all duration-500 ease-out'
+                          : 'translate-y-4 opacity-0'
+                    }`}
+                  >
+                    {item}
+                  </p>
+                );
+              })}
+            </div>
+
+            <div
+              className="index-fade-up pointer-events-auto mt-6 flex items-center gap-2"
+              style={{ animationDelay: '460ms' }}
+            >
+              {HERO_CAROUSEL_ITEMS.map((item, index) => (
+                <button
+                  key={item}
+                  type="button"
+                  aria-label={`Mostrar mensaje ${index + 1}`}
+                  onClick={() => {
+                    if (index === carouselIndex) return;
+                    setPrevCarouselIndex(carouselIndex);
+                    setCarouselIndex(index);
+                  }}
+                  className={`h-1.5 rounded-full transition-all duration-300 ${
+                    index === carouselIndex
+                      ? 'w-5 bg-white'
+                      : 'w-1.5 bg-white/25 hover:bg-white/50'
+                  }`}
+                />
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {/* Sección derecha (4/10) con margen para dejar ver el borde negro + animación */}
+        <section
+          aria-label="Formularios de acceso"
+          className="flex min-h-screen w-full lg:h-screen lg:min-h-0 lg:w-[40%] lg:min-w-[420px] lg:p-3.5 xl:p-4"
+        >
+          <div className="flex w-full flex-col justify-between bg-white px-6 py-6 text-zinc-900 [color-scheme:light] sm:px-10 sm:py-8 lg:overflow-y-auto lg:rounded-[22px] lg:px-8 lg:py-7 lg:shadow-2xl xl:px-10">
+            {/* Barra superior del bloque blanco */}
+            <header className="flex items-center justify-between gap-4">
+              <div className="flex flex-col lg:hidden">
+                <span className="text-sm font-semibold leading-tight tracking-tight text-zinc-900">
+                  Shiro-03
+                </span>
+                <span className="text-[11px] leading-tight text-zinc-500">
+                  Aula interactiva en tiempo real
+                </span>
+              </div>
+
+              <div className="group ml-auto flex cursor-pointer items-center">
+                <div className="flex h-9 w-9 items-center justify-center rounded-full bg-zinc-950 text-white shadow-sm">
+                  <ShiroLogo className="h-6 w-6" aria-hidden="true" />
+                </div>
+              </div>
+            </header>
+
+            {/* Contenedor central de formularios */}
+            <main className="mx-auto my-auto w-full max-w-sm py-8">
+              <div className="mb-6 text-center">
+                <h2
+                  className="index-fade-up text-2xl font-semibold tracking-tight text-zinc-950"
+                  style={{ animationDelay: '120ms' }}
+                >
+                  {activeTab === 'login' ? (
+                    showProfessorPin ? (
+                      'Acceso Docente'
+                    ) : (
+                      <span className="inline-flex items-baseline justify-center gap-1.5">
+                        <span className="relative inline-grid overflow-hidden align-bottom">
+                          {WELCOME_WORDS.map((word, index) => {
+                            const isActive = index === welcomeIndex;
+                            const isLeaving =
+                              index === prevWelcomeIndex && !isActive;
+
+                            return (
+                              <span
+                                key={word}
+                                aria-hidden={!isActive}
+                                className={`col-start-1 row-start-1 block ${
+                                  isActive
+                                    ? 'translate-y-0 opacity-100 transition-all duration-500 ease-out'
+                                    : isLeaving
+                                      ? '-translate-y-3 opacity-0 transition-all duration-500 ease-out'
+                                      : 'translate-y-3 opacity-0'
+                                }`}
+                              >
+                                {word}
+                              </span>
+                            );
+                          })}
+                        </span>
+                        <span>de vuelta</span>
+                      </span>
+                    )
+                  ) : (
+                    'Crea tu cuenta'
+                  )}
+                </h2>
+                <p
+                  className="index-fade-up mt-1.5 text-sm text-zinc-500"
+                  style={{ animationDelay: '240ms' }}
+                >
+                  {activeTab === 'login'
+                    ? showProfessorPin
+                      ? 'Ingresa tu PIN de seguridad para abrir el panel de profesor.'
+                      : 'Ingresa tu número de cuenta UNAM para acceder a tus clases.'
+                    : 'Completa tus datos académicos para unirte a tus sesiones.'}
+                </p>
+              </div>
+
+              {/* Selector de pestañas con indicador deslizable */}
+              <div
+                role="tablist"
+                aria-label="Acceso o registro"
+                className="relative mb-6 grid grid-cols-2 rounded-xl bg-zinc-100 p-1"
+              >
+                <span
+                  aria-hidden="true"
+                  className={`pointer-events-none absolute inset-y-1 left-1 w-[calc(50%-0.25rem)] rounded-lg bg-white shadow-sm transition-transform duration-300 ease-out ${
+                    activeTab === 'register' ? 'translate-x-full' : 'translate-x-0'
+                  }`}
+                />
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === 'login'}
+                  onClick={() => switchTab('login')}
+                  className={`relative z-10 rounded-lg py-2 text-sm font-medium transition-colors duration-200 ${
+                    activeTab === 'login'
+                      ? 'text-zinc-950'
+                      : 'text-zinc-500 hover:text-zinc-900'
+                  }`}
+                >
+                  Iniciar sesión
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === 'register'}
+                  onClick={() => switchTab('register')}
+                  className={`relative z-10 rounded-lg py-2 text-sm font-medium transition-colors duration-200 ${
+                    activeTab === 'register'
+                      ? 'text-zinc-950'
+                      : 'text-zinc-500 hover:text-zinc-900'
+                  }`}
+                >
+                  Registrarse
+                </button>
+              </div>
+
+              <div
+                key={activeTab}
+                className={
+                  tabDirection === 'left'
+                    ? 'tab-fade-left'
+                    : tabDirection === 'right'
+                      ? 'tab-fade-right'
+                      : undefined
+                }
+              >
+              {activeTab === 'login' ? (
+                !showProfessorPin ? (
+                  <form onSubmit={handleLookupSubmit} className="space-y-5">
+                    <div>
+                      <label
+                        htmlFor="login-account"
+                        className="mb-1.5 block text-xs font-medium text-zinc-700"
+                      >
+                        Número de cuenta UNAM
+                      </label>
+                      <input
+                        id="login-account"
+                        type="text"
+                        inputMode="numeric"
+                        autoComplete="username"
+                        placeholder="Ej. 319012345"
+                        value={loginAccount}
+                        onChange={(e) => {
+                          setLoginAccount(e.target.value);
+                          setLoginError(null);
+                          setNotFoundAccount(null);
+                        }}
+                        className="w-full rounded-xl border border-zinc-200 bg-white px-3.5 py-2.5 font-mono text-base tracking-wider text-zinc-950 placeholder-zinc-400 outline-none transition focus:border-zinc-900 focus:ring-2 focus:ring-zinc-900/10"
+                        required
+                      />
+                      <p className="mt-1.5 text-xs text-zinc-500">
+                        Ingresa tus 9 dígitos numéricos sin espacios ni guiones.
+                      </p>
+                    </div>
+
+                    {loginError && (
+                      <div className="flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 p-3.5 text-sm text-red-700">
+                        <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-500" />
+                        <span>{loginError}</span>
+                      </div>
+                    )}
+
+                    {notFoundAccount && (
+                      <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
+                        <p className="font-medium text-amber-900">
+                          Cuenta no registrada aún
+                        </p>
+                        <p className="mt-1 text-xs text-amber-800">
+                          El número de cuenta{' '}
+                          <span className="font-mono font-semibold">
+                            {notFoundAccount}
+                          </span>{' '}
+                          todavía no está dado de alta en la plataforma.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            switchToRegisterWithAccount(notFoundAccount)
+                          }
+                          className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-amber-900/10 px-3 py-1.5 text-xs font-semibold text-amber-950 transition hover:bg-amber-900/15"
+                        >
+                          <UserPlus className="h-3.5 w-3.5" />
+                          Completar mi registro ahora
+                        </button>
+                      </div>
+                    )}
+
+                    <button
+                      type="submit"
+                      disabled={loginLoading}
+                      className="flex w-full items-center justify-center gap-2 rounded-xl bg-zinc-950 px-4 py-3 text-sm font-semibold text-white transition hover:bg-zinc-800 disabled:opacity-50"
+                    >
+                      {loginLoading ? (
+                        <>
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                          Verificando...
+                        </>
+                      ) : (
+                        <>
+                          Siguiente
+                          <ArrowRight className="h-4 w-4" />
+                        </>
+                      )}
+                    </button>
+                  </form>
                 ) : (
-                  <>
-                    <CheckCircle2 className="h-4 w-4" />
-                    Registrarme e ingresar
-                  </>
-                )}
-              </button>
-            </form>
-          )}
-        </div>
+                  /* Flujo exclusivo de PIN docente para cuenta 922609 */
+                  <form
+                    onSubmit={handleProfessorPinSubmit}
+                    className="space-y-5"
+                  >
+                    <div className="rounded-xl border border-amber-200 bg-amber-50 p-3.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-semibold uppercase tracking-wider text-amber-800">
+                          Acceso Docente Verificado
+                        </span>
+                        <span className="font-mono text-xs text-amber-700">
+                          Cuenta {loginAccount}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-xs text-amber-900/80">
+                        Ingresa tu PIN numérico de seguridad para abrir el panel
+                        de profesor.
+                      </p>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="professor-pin"
+                        className="mb-1.5 block text-xs font-medium text-zinc-700"
+                      >
+                        PIN de Profesor (4 dígitos)
+                      </label>
+                      <div className="relative">
+                        <KeyRound className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" />
+                        <input
+                          id="professor-pin"
+                          type="password"
+                          inputMode="numeric"
+                          maxLength={8}
+                          autoFocus
+                          placeholder="••••"
+                          value={professorPin}
+                          onChange={(e) => {
+                            setProfessorPin(e.target.value);
+                            setLoginError(null);
+                          }}
+                          className="w-full rounded-xl border border-zinc-200 bg-white py-2.5 pl-10 pr-4 font-mono text-lg tracking-[0.35em] text-zinc-950 placeholder-zinc-400 outline-none transition focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20"
+                          required
+                        />
+                      </div>
+                    </div>
+
+                    {loginError && (
+                      <div className="flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 p-3.5 text-sm text-red-700">
+                        <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-500" />
+                        <span>{loginError}</span>
+                      </div>
+                    )}
+
+                    <div className="flex gap-3">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowProfessorPin(false);
+                          setProfessorPin('');
+                          setLoginError(null);
+                        }}
+                        className="w-1/3 rounded-xl border border-zinc-200 bg-white px-3 py-3 text-sm font-medium text-zinc-700 transition hover:bg-zinc-50"
+                      >
+                        Atrás
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={pinLoading}
+                        className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-amber-500 px-4 py-3 text-sm font-semibold text-zinc-950 transition hover:bg-amber-400 disabled:opacity-50"
+                      >
+                        {pinLoading ? (
+                          <>
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                            Validando PIN...
+                          </>
+                        ) : (
+                          'Ingresar como profesor'
+                        )}
+                      </button>
+                    </div>
+                  </form>
+                )
+              ) : (
+                /* Pestaña Registrarse */
+                <form onSubmit={handleRegisterSubmit} className="space-y-4">
+                  <div>
+                    <label
+                      htmlFor="reg-first-name"
+                      className="mb-1.5 block text-xs font-medium text-zinc-700"
+                    >
+                      Nombre(s) *
+                    </label>
+                    <input
+                      id="reg-first-name"
+                      type="text"
+                      placeholder="Ej. María Fernanda"
+                      value={firstName}
+                      onChange={(e) => setFirstName(e.target.value)}
+                      className="w-full rounded-xl border border-zinc-200 bg-white px-3.5 py-2.5 text-sm text-zinc-950 placeholder-zinc-400 outline-none transition focus:border-zinc-900 focus:ring-2 focus:ring-zinc-900/10"
+                      required
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+                    <div>
+                      <label
+                        htmlFor="reg-paternal"
+                        className="mb-1.5 block text-xs font-medium text-zinc-700"
+                      >
+                        Apellido paterno *
+                      </label>
+                      <input
+                        id="reg-paternal"
+                        type="text"
+                        placeholder="Ej. Hernández"
+                        value={paternalSurname}
+                        onChange={(e) => setPaternalSurname(e.target.value)}
+                        className="w-full rounded-xl border border-zinc-200 bg-white px-3.5 py-2.5 text-sm text-zinc-950 placeholder-zinc-400 outline-none transition focus:border-zinc-900 focus:ring-2 focus:ring-zinc-900/10"
+                        required
+                      />
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="reg-maternal"
+                        className="mb-1.5 block text-xs font-medium text-zinc-700"
+                      >
+                        Apellido materno *
+                      </label>
+                      <input
+                        id="reg-maternal"
+                        type="text"
+                        placeholder="Ej. López"
+                        value={maternalSurname}
+                        onChange={(e) => setMaternalSurname(e.target.value)}
+                        className="w-full rounded-xl border border-zinc-200 bg-white px-3.5 py-2.5 text-sm text-zinc-950 placeholder-zinc-400 outline-none transition focus:border-zinc-900 focus:ring-2 focus:ring-zinc-900/10"
+                        required
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-5">
+                    <div className="sm:col-span-3">
+                      <label
+                        htmlFor="reg-account"
+                        className="mb-1.5 block text-xs font-medium text-zinc-700"
+                      >
+                        Cuenta UNAM (9 dígitos) *
+                      </label>
+                      <input
+                        id="reg-account"
+                        type="text"
+                        inputMode="numeric"
+                        placeholder="319012345"
+                        value={registerAccount}
+                        onChange={(e) => setRegisterAccount(e.target.value)}
+                        className="w-full rounded-xl border border-zinc-200 bg-white px-3.5 py-2.5 font-mono text-sm tracking-wider text-zinc-950 placeholder-zinc-400 outline-none transition focus:border-zinc-900 focus:ring-2 focus:ring-zinc-900/10"
+                        required
+                      />
+                    </div>
+
+                    <div className="sm:col-span-2">
+                      <label
+                        htmlFor="reg-group"
+                        className="mb-1.5 block text-xs font-medium text-zinc-700"
+                      >
+                        Grupo *
+                      </label>
+                      <input
+                        id="reg-group"
+                        type="text"
+                        placeholder="Ej. 1501"
+                        value={groupCode}
+                        onChange={(e) => setGroupCode(e.target.value)}
+                        className="w-full rounded-xl border border-zinc-200 bg-white px-3.5 py-2.5 font-mono text-sm uppercase text-zinc-950 placeholder-zinc-400 outline-none transition focus:border-zinc-900 focus:ring-2 focus:ring-zinc-900/10"
+                        required
+                      />
+                    </div>
+                  </div>
+
+                  <p className="rounded-xl border border-zinc-200/80 bg-zinc-50 px-3 py-2 text-[11px] leading-relaxed text-zinc-500">
+                    Verifica cuidadosamente tus datos y grupo antes de
+                    continuar. Una vez registrado, solo el profesor podrá
+                    modificar tu información.
+                  </p>
+
+                  {registerError && (
+                    <div className="flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 p-3.5 text-sm text-red-700">
+                      <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-500" />
+                      <span>{registerError}</span>
+                    </div>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={registerLoading}
+                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-zinc-950 px-4 py-3 text-sm font-semibold text-white transition hover:bg-zinc-800 disabled:opacity-50"
+                  >
+                    {registerLoading ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        Creando cuenta...
+                      </>
+                    ) : (
+                      <>
+                        <CheckCircle2 className="h-4 w-4" />
+                        Registrarme e ingresar
+                      </>
+                    )}
+                  </button>
+                </form>
+              )}
+              </div>
+            </main>
+
+            {/* Pie de página del bloque blanco */}
+            <footer className="flex flex-col items-center justify-center text-center text-xs leading-relaxed text-zinc-400">
+              <span>© 2026 Shiro-03</span>
+              <span>By ikarusLabs</span>
+            </footer>
+          </div>
+        </section>
       </div>
 
       {/* Modal de confirmación de identidad para estudiantes registrados */}
@@ -555,18 +909,18 @@ export function AuthPortal() {
           role="dialog"
           aria-modal="true"
           aria-labelledby="confirm-identity-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm"
         >
-          <div className="w-full max-w-md rounded-2xl border border-white/12 bg-[#141722] p-6 shadow-2xl">
+          <div className="w-full max-w-md rounded-2xl border border-zinc-200 bg-white p-6 text-zinc-900 shadow-2xl">
             <div className="flex items-start justify-between gap-4">
-              <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-blue-500/30 bg-blue-500/15 text-blue-400">
+              <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-zinc-200 bg-zinc-100 text-zinc-900">
                 <UserCheck className="h-5 w-5" />
               </div>
               <button
                 type="button"
                 onClick={() => setPendingStudent(null)}
                 disabled={confirmLoading}
-                className="rounded-lg p-1.5 text-zinc-400 transition hover:bg-white/8 hover:text-white"
+                className="rounded-lg p-1.5 text-zinc-400 transition hover:bg-zinc-100 hover:text-zinc-900"
                 aria-label="Cerrar modal"
               >
                 <X className="h-4 w-4" />
@@ -575,29 +929,30 @@ export function AuthPortal() {
 
             <h2
               id="confirm-identity-title"
-              className="mt-4 text-lg font-semibold text-white"
+              className="mt-4 text-lg font-semibold text-zinc-950"
             >
               Confirma tu identidad
             </h2>
-            <p className="mt-1 text-sm text-zinc-400">
-              Verifica que los siguientes datos académicos correspondan a ti antes de iniciar sesión:
+            <p className="mt-1 text-sm text-zinc-500">
+              Verifica que los siguientes datos académicos correspondan a ti
+              antes de iniciar sesión:
             </p>
 
-            <div className="mt-5 space-y-3 rounded-xl border border-white/8 bg-[#0C0E15] p-4">
+            <div className="mt-5 space-y-3 rounded-xl border border-zinc-200 bg-zinc-50 p-4">
               <div>
                 <span className="block text-[11px] uppercase tracking-wider text-zinc-500">
                   Nombre completo
                 </span>
-                <span className="mt-0.5 block text-base font-semibold text-white">
+                <span className="mt-0.5 block text-base font-semibold text-zinc-950">
                   {formatFullName(pendingStudent)}
                 </span>
               </div>
-              <div className="grid grid-cols-2 gap-4 border-t border-white/6 pt-3">
+              <div className="grid grid-cols-2 gap-4 border-t border-zinc-200 pt-3">
                 <div>
                   <span className="block text-[11px] uppercase tracking-wider text-zinc-500">
                     Número de cuenta
                   </span>
-                  <span className="mt-0.5 block font-mono text-sm font-medium text-blue-300">
+                  <span className="mt-0.5 block font-mono text-sm font-medium text-zinc-900">
                     {pendingStudent.account_number}
                   </span>
                 </div>
@@ -605,7 +960,7 @@ export function AuthPortal() {
                   <span className="block text-[11px] uppercase tracking-wider text-zinc-500">
                     Grupo asignado
                   </span>
-                  <span className="mt-0.5 block font-mono text-sm font-medium text-zinc-200">
+                  <span className="mt-0.5 block font-mono text-sm font-medium text-zinc-900">
                     {pendingStudent.group_code}
                   </span>
                 </div>
@@ -617,7 +972,7 @@ export function AuthPortal() {
                 type="button"
                 onClick={() => setPendingStudent(null)}
                 disabled={confirmLoading}
-                className="flex-1 rounded-xl border border-white/10 bg-[#1A1E2B] px-4 py-2.5 text-sm font-medium text-zinc-300 transition hover:bg-white/10 disabled:opacity-50"
+                className="flex-1 rounded-xl border border-zinc-200 bg-white px-4 py-2.5 text-sm font-medium text-zinc-700 transition hover:bg-zinc-50 disabled:opacity-50"
               >
                 Cancelar
               </button>
@@ -625,7 +980,7 @@ export function AuthPortal() {
                 type="button"
                 onClick={handleConfirmStudentIdentity}
                 disabled={confirmLoading}
-                className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-500 disabled:opacity-50"
+                className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-zinc-950 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-zinc-800 disabled:opacity-50"
               >
                 {confirmLoading ? (
                   <>

@@ -77,3 +77,163 @@ body {
 ::-webkit-scrollbar-thumb:hover {
   background: #343b52;
 }
+
+/* Animaciones interactivas del logo Shiro-03 */
+@keyframes shiro-happy-hop {
+  0%,
+  100% {
+    transform: translateY(0) scale(1, 1);
+  }
+  15% {
+    transform: translateY(1px) scale(1.04, 0.96);
+  }
+  42% {
+    transform: translateY(-6px) scale(0.97, 1.04);
+  }
+  66% {
+    transform: translateY(0.5px) scale(1.02, 0.98);
+  }
+  84% {
+    transform: translateY(-2.5px) scale(0.99, 1.01);
+  }
+}
+
+@keyframes shiro-ear-wiggle-left {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+  24% {
+    transform: rotate(-9deg);
+  }
+  54% {
+    transform: rotate(8deg);
+  }
+  78% {
+    transform: rotate(-4deg);
+  }
+}
+
+@keyframes shiro-ear-wiggle-right {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+  24% {
+    transform: rotate(-7deg);
+  }
+  54% {
+    transform: rotate(9deg);
+  }
+  78% {
+    transform: rotate(-4deg);
+  }
+}
+
+.shiro-logo-interactive {
+  transform-origin: center bottom;
+  will-change: transform;
+}
+
+.shiro-logo-interactive [data-part="ear-left"],
+.shiro-logo-interactive [data-part="ear-right"] {
+  transform-box: fill-box;
+  transform-origin: 50% 85%;
+  will-change: transform;
+}
+
+.shiro-logo-interactive:hover,
+.group:hover .shiro-logo-interactive {
+  animation: shiro-happy-hop 0.85s ease-in-out infinite;
+}
+
+.shiro-logo-interactive:hover [data-part="ear-left"],
+.group:hover .shiro-logo-interactive [data-part="ear-left"] {
+  animation: shiro-ear-wiggle-left 0.85s ease-in-out infinite;
+}
+
+.shiro-logo-interactive:hover [data-part="ear-right"],
+.group:hover .shiro-logo-interactive [data-part="ear-right"] {
+  animation: shiro-ear-wiggle-right 0.85s ease-in-out infinite;
+}
+
+/* Animaciones de entrada de la sección izquierda del index */
+@keyframes index-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes index-zoom-in {
+  from {
+    opacity: 0;
+    transform: scale(0.76);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.index-fade-up {
+  opacity: 0;
+  animation: index-fade-up 0.7s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.index-zoom-in {
+  opacity: 0;
+  transform-origin: center center;
+  animation: index-zoom-in 0.7s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes tab-fade-left {
+  from {
+    opacity: 0;
+    transform: translateX(20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes tab-fade-right {
+  from {
+    opacity: 0;
+    transform: translateX(-20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.tab-fade-left {
+  animation: tab-fade-left 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.tab-fade-right {
+  animation: tab-fade-right 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shiro-logo-interactive:hover,
+  .group:hover .shiro-logo-interactive,
+  .shiro-logo-interactive:hover [data-part="ear-left"],
+  .group:hover .shiro-logo-interactive [data-part="ear-left"],
+  .shiro-logo-interactive:hover [data-part="ear-right"],
+  .group:hover .shiro-logo-interactive [data-part="ear-right"],
+  .index-fade-up,
+  .index-zoom-in,
+  .tab-fade-left,
+  .tab-fade-right {
+    animation: none;
+    opacity: 1;
+    transform: none;
+  }
+}
