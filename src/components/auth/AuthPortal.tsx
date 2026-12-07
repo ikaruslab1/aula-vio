@@ -34,7 +34,7 @@ const HERO_CAROUSEL_ITEMS = [
 const WELCOME_WORDS = ['Bienvenido', 'Bienvenida', 'Bienvenide'] as const;
 
 const SHIRO_STUDY_QUOTES = [
-  '¿10 segundos viéndome brincar? ¡A estudiar!',
+  '¿5 segundos viéndome brincar? ¡A estudiar!',
   'Brinco bonito, pero no paso exámenes por ti.',
   'Tu promedio llora mientras me haces hover.',
   'Oye… ¿y si mejor entras a tu clase?',
@@ -55,7 +55,7 @@ export function AuthPortal() {
   const [isDesktop, setIsDesktop] = useState(false);
   const [webGpuFailed, setWebGpuFailed] = useState(false);
 
-  // Estado: Carrusel de género para "Bienvenido/a/e de vuelta" (cada 8s)
+  // Estado: Carrusel de género para "Bienvenido/a/e de vuelta" (cada 5s)
   const [welcomeIndex, setWelcomeIndex] = useState(0);
   const [prevWelcomeIndex, setPrevWelcomeIndex] = useState<number | null>(null);
 
@@ -65,7 +65,7 @@ export function AuthPortal() {
     null
   );
 
-  // Estado: Caja de diálogo de Shiro-03 al mantener hover > 10s
+  // Estado: Caja de diálogo de Shiro-03 al mantener hover > 5s
   const [shiroQuote, setShiroQuote] = useState<string | null>(null);
   const [showShiroBubble, setShowShiroBubble] = useState(false);
   const hoverDelayRef = useRef<number | null>(null);
@@ -112,7 +112,7 @@ export function AuthPortal() {
         setPrevWelcomeIndex(current);
         return (current + 1) % WELCOME_WORDS.length;
       });
-    }, 8000);
+    }, 5000);
     return () => window.clearInterval(interval);
   }, []);
 
@@ -166,7 +166,7 @@ export function AuthPortal() {
       repeatIntervalRef.current = window.setInterval(() => {
         showRandomShiroQuote();
       }, 15000);
-    }, 10000);
+    }, 5000);
   }, [clearShiroTimers, showRandomShiroQuote]);
 
   const handleShiroMouseLeave = useCallback(() => {
