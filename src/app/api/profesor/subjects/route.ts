@@ -1,5 +1,10 @@
 import { NextResponse } from 'next/server';
 import { requireApiProfessor } from '@/lib/auth';
+import {
+  DEFAULT_SEMESTER,
+  parseSemester,
+  validateBackgroundImageUrl,
+} from '@/lib/subjects';
 import { createServiceSupabaseClient } from '@/lib/supabase/server';
 import { isValidHexColor, normalizeHexColor } from '@/lib/theme';
 import type { SubjectRow } from '@/types/database';
@@ -12,6 +17,8 @@ export async function POST(request: Request) {
     const body = (await request.json()) as {
       name?: unknown;
       group_code?: unknown;
+      semester?: unknown;
+      background_image_url?: unknown;
       schedule_days?: unknown;
       start_time?: unknown;
       end_time?: unknown;
@@ -23,6 +30,9 @@ export async function POST(request: Request) {
       typeof body.group_code === 'string'
         ? body.group_code.trim().toUpperCase()
         : '';
+    const parsedSemester =
+      body.semester === undefined ? DEFAULT_SEMESTER : parseSemester(body.semester);
+    const bgUrlValidation = validateBackgroundImageUrl(body.background_image_url);
     const scheduleDays = Array.isArray(body.schedule_days)
       ? body.schedule_days
           .filter((d): d is string => typeof d === 'string' && d.trim() !== '')
@@ -41,6 +51,20 @@ export async function POST(request: Request) {
           error:
             'Nombre de la materia, grupo, hora de inicio y hora de fin son obligatorios.',
         },
+        { status: 400 }
+      );
+    }
+
+    if (parsedSemester === null) {
+      return NextResponse.json(
+        { error: 'Selecciona un semestre válido (del segundo al sexto).' },
+        { status: 400 }
+      );
+    }
+
+    if (!bgUrlValidation.valid) {
+      return NextResponse.json(
+        { error: bgUrlValidation.error ?? 'URL de imagen inválida.' },
         { status: 400 }
       );
     }
@@ -67,6 +91,8 @@ export async function POST(request: Request) {
       .insert({
         name,
         group_code: groupCode,
+        semester: parsedSemester,
+        background_image_url: bgUrlValidation.value,
         schedule_days: scheduleDays,
         start_time: startTime,
         end_time: endTime,

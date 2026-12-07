@@ -26,10 +26,14 @@ export interface SessionUser {
   role: UserRole;
 }
 
+export type SubjectSemester = 2 | 3 | 4 | 5 | 6;
+
 export interface SubjectRow {
   id: string;
   name: string;
   group_code: string;
+  semester: number;
+  background_image_url: string | null;
   schedule_days: string[];
   start_time: string;
   end_time: string;

@@ -66,6 +66,45 @@ export function formatShortTime(timeStr: string): string {
 }
 
 /**
+ * Normaliza texto para comparaciones sin acentos ni mayúsculas (ej. "Miércoles" -> "miercoles").
+ */
+function normalizeSpanishWeekday(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toLowerCase();
+}
+
+/**
+ * Devuelve el nombre del día actual de la semana en español dentro de `America/Mexico_City`
+ * (ej. "Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo").
+ */
+export function getMexicoWeekdayName(date: Date = new Date()): string {
+  const weekday = new Intl.DateTimeFormat('es-MX', {
+    timeZone: MEXICO_TZ,
+    weekday: 'long',
+  }).format(date);
+
+  return weekday.charAt(0).toUpperCase() + weekday.slice(1);
+}
+
+/**
+ * Indica si alguno de los días configurados de una materia coincide con el día actual
+ * en `America/Mexico_City`.
+ */
+export function isScheduleDayTodayInMexico(
+  scheduleDays: string[] | null | undefined,
+  weekdayName: string = getMexicoWeekdayName()
+): boolean {
+  if (!scheduleDays || scheduleDays.length === 0) return false;
+  const todayNormalized = normalizeSpanishWeekday(weekdayName);
+  return scheduleDays.some(
+    (day) => normalizeSpanishWeekday(day) === todayNormalized
+  );
+}
+
+/**
  * Determina si `sessionDate` (`YYYY-MM-DD`) corresponde al día actual en `America/Mexico_City`.
  */
 export function isSessionTodayInMexico(
