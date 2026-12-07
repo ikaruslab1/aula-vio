@@ -1,10 +1,15 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { hydrateSessionUserFromClaims } from '@/lib/auth';
+import type { AuthJwtClaims } from '@/lib/jwt';
 import {
   buildQuizResultsDashboard,
   fetchSingleQuizFull,
   toPublicQuiz,
 } from '@/lib/quiz-queries';
-import { broadcastToSessionChannel } from '@/lib/supabase/server';
+import {
+  broadcastToSessionChannel,
+  createServiceSupabaseClient,
+} from '@/lib/supabase/server';
 import {
   formatFullName,
   type HandRaiseRow,
@@ -18,6 +23,7 @@ import {
   type SessionRow,
   type SessionStateBroadcastPayload,
   type SessionUser,
+  type SubjectRow,
   type UserRow,
 } from '@/types/database';
 
@@ -37,6 +43,37 @@ export interface LiveSessionSnapshot {
   messages: SessionMessageWithAuthor[];
   hand_raises: HandRaiseWithStudent[];
   participated_quiz_ids: string[];
+}
+
+interface QuizWithQuestionIdsRow extends QuizRow {
+  quiz_questions?: Array<{ id: string }> | null;
+}
+
+type EmbeddedMessageUser = Pick<
+  UserRow,
+  'id' | 'first_name' | 'paternal_surname' | 'maternal_surname' | 'role' | 'group_code'
+>;
+
+interface MessageWithEmbeddedUser extends SessionMessageRow {
+  users?: EmbeddedMessageUser | EmbeddedMessageUser[] | null;
+}
+
+type EmbeddedHandUser = Pick<
+  UserRow,
+  | 'id'
+  | 'account_number'
+  | 'first_name'
+  | 'paternal_surname'
+  | 'maternal_surname'
+  | 'group_code'
+>;
+
+interface HandRaiseWithEmbeddedUser extends HandRaiseRow {
+  users?: EmbeddedHandUser | EmbeddedHandUser[] | null;
+}
+
+interface SessionWithEmbeddedSubject extends SessionRow {
+  subjects?: SubjectRow | SubjectRow[] | null;
 }
 
 export function toSessionBroadcastPayload(
@@ -137,7 +174,7 @@ export async function reconcileSessionQuizPhaseIfDue(
 }
 
 /**
- * Carga mensajes de chat enriquecidos con nombre y rol del autor.
+ * Carga mensajes de chat enriquecidos con nombre y rol del autor en 1 sola consulta JOIN.
  */
 export async function fetchSessionMessagesWithAuthors(
   supabase: SupabaseClient,
@@ -145,61 +182,33 @@ export async function fetchSessionMessagesWithAuthors(
 ): Promise<SessionMessageWithAuthor[]> {
   const { data: rows } = await supabase
     .from('session_messages')
-    .select('*')
+    .select(
+      '*, users(id, first_name, paternal_surname, maternal_surname, role, group_code)'
+    )
     .eq('session_id', sessionId)
     .eq('is_deleted', false)
     .order('created_at', { ascending: true })
     .limit(300)
-    .returns<SessionMessageRow[]>();
+    .returns<MessageWithEmbeddedUser[]>();
 
-  const messages = rows ?? [];
-  if (messages.length === 0) return [];
-
-  const userIds = Array.from(new Set(messages.map((m) => m.user_id)));
-  const { data: users } = await supabase
-    .from('users')
-    .select(
-      'id, first_name, paternal_surname, maternal_surname, role, group_code'
-    )
-    .in('id', userIds)
-    .returns<
-      Array<
-        Pick<
-          UserRow,
-          | 'id'
-          | 'first_name'
-          | 'paternal_surname'
-          | 'maternal_surname'
-          | 'role'
-          | 'group_code'
-        >
-      >
-    >();
-
-  const userMap = new Map(
-    (users ?? []).map((u) => [
-      u.id,
-      {
-        name: u.role === 'professor' ? 'Profesor' : formatFullName(u),
-        role: u.role,
-        group: u.group_code,
-      },
-    ])
-  );
-
-  return messages.map((msg) => {
-    const author = userMap.get(msg.user_id);
+  return (rows ?? []).map((row) => {
+    const { users, ...msg } = row;
+    const author = Array.isArray(users) ? users[0] : users;
     return {
       ...msg,
-      author_name: author?.name ?? 'Participante',
+      author_name: author
+        ? author.role === 'professor'
+          ? 'Profesor'
+          : formatFullName(author)
+        : 'Participante',
       author_role: author?.role ?? 'student',
-      author_group: author?.group ?? '',
+      author_group: author?.group_code ?? '',
     };
   });
 }
 
 /**
- * Carga la cola activa de manos levantadas estrictamente en orden FIFO (`raised_at ASC`).
+ * Carga la cola activa de manos levantadas estrictamente en orden FIFO (`raised_at ASC`) en 1 sola consulta JOIN.
  */
 export async function fetchActiveHandRaisesFIFO(
   supabase: SupabaseClient,
@@ -207,47 +216,93 @@ export async function fetchActiveHandRaisesFIFO(
 ): Promise<HandRaiseWithStudent[]> {
   const { data: rows } = await supabase
     .from('hand_raises')
-    .select('*')
+    .select(
+      '*, users(id, account_number, first_name, paternal_surname, maternal_surname, group_code)'
+    )
     .eq('session_id', sessionId)
     .eq('status', 'raised')
     .order('raised_at', { ascending: true })
-    .returns<HandRaiseRow[]>();
+    .returns<HandRaiseWithEmbeddedUser[]>();
 
-  const raises = rows ?? [];
-  if (raises.length === 0) return [];
-
-  const studentIds = Array.from(new Set(raises.map((r) => r.student_id)));
-  const { data: users } = await supabase
-    .from('users')
-    .select(
-      'id, account_number, first_name, paternal_surname, maternal_surname, group_code'
-    )
-    .in('id', studentIds)
-    .returns<
-      Array<
-        Pick<
-          UserRow,
-          | 'id'
-          | 'account_number'
-          | 'first_name'
-          | 'paternal_surname'
-          | 'maternal_surname'
-          | 'group_code'
-        >
-      >
-    >();
-
-  const studentMap = new Map((users ?? []).map((u) => [u.id, u]));
-
-  return raises.map((r) => {
-    const st = studentMap.get(r.student_id);
+  return (rows ?? []).map((row) => {
+    const { users, ...raise } = row;
+    const st = Array.isArray(users) ? users[0] : users;
     return {
-      ...r,
+      ...raise,
       student_name: st ? formatFullName(st) : 'Estudiante',
       account_number: st?.account_number ?? '',
       group_code: st?.group_code ?? '',
     };
   });
+}
+
+function mapQuizzesMeta(rows: QuizWithQuestionIdsRow[]): QuizMetaWithCount[] {
+  return rows.map((raw) => {
+    const { quiz_questions, ...quizBase } = raw;
+    return {
+      ...quizBase,
+      questions_count: quiz_questions?.length ?? 0,
+    };
+  });
+}
+
+async function resolveActiveQuizSnapshotPart(params: {
+  supabase: SupabaseClient;
+  session: SessionRow;
+  user: SessionUser;
+  participatedQuizIds: string[];
+}): Promise<{
+  activeQuizPublic: QuizPublic | null;
+  hasSubmittedActiveQuiz: boolean;
+  submittedCount: number;
+  activeResultsDashboard: QuizResultsDashboardData | null;
+}> {
+  const { supabase, session, user, participatedQuizIds } = params;
+  if (!session.active_quiz_id) {
+    return {
+      activeQuizPublic: null,
+      hasSubmittedActiveQuiz: false,
+      submittedCount: 0,
+      activeResultsDashboard: null,
+    };
+  }
+
+  const [fullActiveQuiz, countRes] = await Promise.all([
+    fetchSingleQuizFull(supabase, session.active_quiz_id),
+    supabase
+      .from('quiz_submissions')
+      .select('id', { count: 'exact', head: true })
+      .eq('quiz_id', session.active_quiz_id),
+  ]);
+
+  if (!fullActiveQuiz) {
+    return {
+      activeQuizPublic: null,
+      hasSubmittedActiveQuiz: false,
+      submittedCount: 0,
+      activeResultsDashboard: null,
+    };
+  }
+
+  const activeQuizPublic = toPublicQuiz(fullActiveQuiz);
+  const hasSubmittedActiveQuiz = participatedQuizIds.includes(fullActiveQuiz.id);
+  const submittedCount = countRes.count ?? 0;
+
+  let activeResultsDashboard: QuizResultsDashboardData | null = null;
+  if (session.quiz_phase === 'results') {
+    activeResultsDashboard = await buildQuizResultsDashboard({
+      supabase,
+      quiz: fullActiveQuiz,
+      studentId: user.role === 'student' ? user.id : null,
+    });
+  }
+
+  return {
+    activeQuizPublic,
+    hasSubmittedActiveQuiz,
+    submittedCount,
+    activeResultsDashboard,
+  };
 }
 
 /**
@@ -264,60 +319,49 @@ export async function buildLiveSessionSnapshot(params: {
     params.session
   );
 
-  const [resourcesRes, quizzesRes, messages, handRaises, studentSubsRes] =
-    await Promise.all([
-      supabase
-        .from('session_resources')
-        .select('*')
-        .eq('session_id', reconciledSession.id)
-        .order('sort_order', { ascending: true })
-        .returns<SessionResourceRow[]>(),
-      supabase
-        .from('quizzes')
-        .select('*')
-        .eq('session_id', reconciledSession.id)
-        .order('after_slide_index', { ascending: true })
-        .order('sort_order', { ascending: true })
-        .returns<QuizRow[]>(),
-      fetchSessionMessagesWithAuthors(supabase, reconciledSession.id),
-      fetchActiveHandRaisesFIFO(supabase, reconciledSession.id),
-      user.role === 'student'
-        ? supabase
+  const [
+    resourcesRes,
+    quizzesRes,
+    messages,
+    handRaises,
+    studentSubsRes,
+    activeQuizMeta,
+  ] = await Promise.all([
+    supabase
+      .from('session_resources')
+      .select('*')
+      .eq('session_id', reconciledSession.id)
+      .order('sort_order', { ascending: true })
+      .returns<SessionResourceRow[]>(),
+    supabase
+      .from('quizzes')
+      .select('*, quiz_questions(id)')
+      .eq('session_id', reconciledSession.id)
+      .order('after_slide_index', { ascending: true })
+      .order('sort_order', { ascending: true })
+      .returns<QuizWithQuestionIdsRow[]>(),
+    fetchSessionMessagesWithAuthors(supabase, reconciledSession.id),
+    fetchActiveHandRaisesFIFO(supabase, reconciledSession.id),
+    user.role === 'student'
+      ? supabase
+          .from('quiz_submissions')
+          .select('quiz_id')
+          .eq('session_id', reconciledSession.id)
+          .eq('student_id', user.id)
+          .returns<Array<{ quiz_id: string }>>()
+      : Promise.resolve({ data: [] as Array<{ quiz_id: string }> }),
+    reconciledSession.active_quiz_id
+      ? Promise.all([
+          fetchSingleQuizFull(supabase, reconciledSession.active_quiz_id),
+          supabase
             .from('quiz_submissions')
-            .select('quiz_id')
-            .eq('session_id', reconciledSession.id)
-            .eq('student_id', user.id)
-            .returns<Array<{ quiz_id: string }>>()
-        : Promise.resolve({ data: [] as Array<{ quiz_id: string }> }),
-    ]);
+            .select('id', { count: 'exact', head: true })
+            .eq('quiz_id', reconciledSession.active_quiz_id),
+        ])
+      : Promise.resolve(null),
+  ]);
 
-  const quizzes = quizzesRes.data ?? [];
-  let questionCountByQuiz = new Map<string, number>();
-
-  if (quizzes.length > 0) {
-    const { data: qRows } = await supabase
-      .from('quiz_questions')
-      .select('quiz_id')
-      .in(
-        'quiz_id',
-        quizzes.map((q) => q.id)
-      )
-      .returns<Array<{ quiz_id: string }>>();
-
-    questionCountByQuiz = new Map<string, number>();
-    for (const row of qRows ?? []) {
-      questionCountByQuiz.set(
-        row.quiz_id,
-        (questionCountByQuiz.get(row.quiz_id) ?? 0) + 1
-      );
-    }
-  }
-
-  const quizzesMeta: QuizMetaWithCount[] = quizzes.map((q) => ({
-    ...q,
-    questions_count: questionCountByQuiz.get(q.id) ?? 0,
-  }));
-
+  const quizzesMeta = mapQuizzesMeta(quizzesRes.data ?? []);
   const participatedQuizIds = (studentSubsRes.data ?? []).map((r) => r.quiz_id);
 
   let activeQuizPublic: QuizPublic | null = null;
@@ -325,30 +369,18 @@ export async function buildLiveSessionSnapshot(params: {
   let submittedCount = 0;
   let activeResultsDashboard: QuizResultsDashboardData | null = null;
 
-  if (reconciledSession.active_quiz_id) {
-    const fullActiveQuiz = await fetchSingleQuizFull(
-      supabase,
-      reconciledSession.active_quiz_id
-    );
+  if (activeQuizMeta && activeQuizMeta[0]) {
+    const [fullActiveQuiz, countRes] = activeQuizMeta;
+    activeQuizPublic = toPublicQuiz(fullActiveQuiz);
+    hasSubmittedActiveQuiz = participatedQuizIds.includes(fullActiveQuiz.id);
+    submittedCount = countRes.count ?? 0;
 
-    if (fullActiveQuiz) {
-      activeQuizPublic = toPublicQuiz(fullActiveQuiz);
-      hasSubmittedActiveQuiz = participatedQuizIds.includes(fullActiveQuiz.id);
-
-      const { count } = await supabase
-        .from('quiz_submissions')
-        .select('id', { count: 'exact', head: true })
-        .eq('quiz_id', fullActiveQuiz.id);
-
-      submittedCount = count ?? 0;
-
-      if (reconciledSession.quiz_phase === 'results') {
-        activeResultsDashboard = await buildQuizResultsDashboard({
-          supabase,
-          quiz: fullActiveQuiz,
-          studentId: user.role === 'student' ? user.id : null,
-        });
-      }
+    if (reconciledSession.quiz_phase === 'results') {
+      activeResultsDashboard = await buildQuizResultsDashboard({
+        supabase,
+        quiz: fullActiveQuiz,
+        studentId: user.role === 'student' ? user.id : null,
+      });
     }
   }
 
@@ -364,5 +396,116 @@ export async function buildLiveSessionSnapshot(params: {
     messages,
     hand_raises: handRaises,
     participated_quiz_ids: participatedQuizIds,
+  };
+}
+
+/**
+ * Carga en paralelo (1 solo viaje inicial) el usuario, la sesión, su materia y todo el estado
+ * en vivo para las páginas de aula (`/sesiones/[id]`, `/control`, `/proyector`).
+ */
+export async function loadLiveSessionPageBootstrap(params: {
+  sessionId: string;
+  claims: AuthJwtClaims;
+}): Promise<
+  | { status: 'unauthorized' }
+  | { status: 'not_found' }
+  | {
+      status: 'ok';
+      user: SessionUser;
+      subject: SubjectRow;
+      initialSnapshot: LiveSessionSnapshot;
+    }
+> {
+  const { sessionId, claims } = params;
+  const supabase = createServiceSupabaseClient();
+
+  const [
+    user,
+    sessionRes,
+    resourcesRes,
+    quizzesRes,
+    messages,
+    handRaises,
+    studentSubsRes,
+  ] = await Promise.all([
+    hydrateSessionUserFromClaims(claims),
+    supabase
+      .from('sessions')
+      .select('*, subjects(*)')
+      .eq('id', sessionId)
+      .maybeSingle<SessionWithEmbeddedSubject>(),
+    supabase
+      .from('session_resources')
+      .select('*')
+      .eq('session_id', sessionId)
+      .order('sort_order', { ascending: true })
+      .returns<SessionResourceRow[]>(),
+    supabase
+      .from('quizzes')
+      .select('*, quiz_questions(id)')
+      .eq('session_id', sessionId)
+      .order('after_slide_index', { ascending: true })
+      .order('sort_order', { ascending: true })
+      .returns<QuizWithQuestionIdsRow[]>(),
+    fetchSessionMessagesWithAuthors(supabase, sessionId),
+    fetchActiveHandRaisesFIFO(supabase, sessionId),
+    claims.role === 'student'
+      ? supabase
+          .from('quiz_submissions')
+          .select('quiz_id')
+          .eq('session_id', sessionId)
+          .eq('student_id', claims.sub)
+          .returns<Array<{ quiz_id: string }>>()
+      : Promise.resolve({ data: [] as Array<{ quiz_id: string }> }),
+  ]);
+
+  if (!user) {
+    return { status: 'unauthorized' };
+  }
+
+  const rawSession = sessionRes.data;
+  if (!rawSession) {
+    return { status: 'not_found' };
+  }
+
+  const { subjects: embeddedSubject, ...sessionOnly } = rawSession;
+  const subject = Array.isArray(embeddedSubject)
+    ? embeddedSubject[0]
+    : embeddedSubject;
+
+  if (!subject || (!subject.is_active && user.role !== 'professor')) {
+    return { status: 'not_found' };
+  }
+
+  const reconciledSession = await reconcileSessionQuizPhaseIfDue(
+    supabase,
+    sessionOnly
+  );
+
+  const participatedQuizIds = (studentSubsRes.data ?? []).map((r) => r.quiz_id);
+  const activePart = await resolveActiveQuizSnapshotPart({
+    supabase,
+    session: reconciledSession,
+    user,
+    participatedQuizIds,
+  });
+
+  return {
+    status: 'ok',
+    user,
+    subject,
+    initialSnapshot: {
+      server_now: new Date().toISOString(),
+      session: reconciledSession,
+      resources: resourcesRes.data ?? [],
+      quizzes_meta: mapQuizzesMeta(quizzesRes.data ?? []),
+      active_quiz_public: activePart.activeQuizPublic,
+      has_submitted_active_quiz: activePart.hasSubmittedActiveQuiz,
+      submitted_count: activePart.submittedCount,
+      active_results_dashboard: activePart.activeResultsDashboard,
+      messages,
+      hand_raises: handRaises,
+      participated_quiz_ids: participatedQuizIds,
+    },
   };
 }

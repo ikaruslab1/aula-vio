@@ -145,8 +145,37 @@ export function validateQuizPayload(body: {
   };
 }
 
+interface QuizQuestionEmbedded extends QuizQuestionRow {
+  quiz_options?: QuizOptionRow[] | null;
+}
+
+interface QuizFullEmbedded extends QuizRow {
+  quiz_questions?: QuizQuestionEmbedded[] | null;
+}
+
+function mapEmbeddedQuizToFull(raw: QuizFullEmbedded): QuizFull {
+  const { quiz_questions, ...quizBase } = raw;
+  const questions = [...(quiz_questions ?? [])]
+    .sort((a, b) => a.sort_order - b.sort_order)
+    .map((q) => {
+      const { quiz_options, ...qBase } = q;
+      const options = [...(quiz_options ?? [])].sort(
+        (a, b) => a.sort_order - b.sort_order
+      );
+      return {
+        ...qBase,
+        options,
+      };
+    });
+
+  return {
+    ...quizBase,
+    questions,
+  };
+}
+
 /**
- * Carga todos los quizzes de una sesión con sus preguntas y opciones completas (solo servidor).
+ * Carga todos los quizzes de una sesión con sus preguntas y opciones completas en 1 sola consulta (solo servidor).
  */
 export async function fetchFullQuizzesForSession(
   supabase: SupabaseClient,
@@ -154,63 +183,18 @@ export async function fetchFullQuizzesForSession(
 ): Promise<QuizFull[]> {
   const { data: quizzesData } = await supabase
     .from('quizzes')
-    .select('*')
+    .select('*, quiz_questions(*, quiz_options(*))')
     .eq('session_id', sessionId)
     .order('after_slide_index', { ascending: true })
     .order('sort_order', { ascending: true })
     .order('created_at', { ascending: true })
-    .returns<QuizRow[]>();
+    .returns<QuizFullEmbedded[]>();
 
-  const quizzes = quizzesData ?? [];
-  if (quizzes.length === 0) return [];
-
-  const quizIds = quizzes.map((q) => q.id);
-  const { data: questionsData } = await supabase
-    .from('quiz_questions')
-    .select('*')
-    .in('quiz_id', quizIds)
-    .order('sort_order', { ascending: true })
-    .returns<QuizQuestionRow[]>();
-
-  const questions = questionsData ?? [];
-  const questionIds = questions.map((q) => q.id);
-
-  let options: QuizOptionRow[] = [];
-  if (questionIds.length > 0) {
-    const { data: optionsData } = await supabase
-      .from('quiz_options')
-      .select('*')
-      .in('question_id', questionIds)
-      .order('sort_order', { ascending: true })
-      .returns<QuizOptionRow[]>();
-    options = optionsData ?? [];
-  }
-
-  const optionsByQuestion = new Map<string, QuizOptionRow[]>();
-  for (const opt of options) {
-    const list = optionsByQuestion.get(opt.question_id) ?? [];
-    list.push(opt);
-    optionsByQuestion.set(opt.question_id, list);
-  }
-
-  const questionsByQuiz = new Map<string, QuizFull['questions']>();
-  for (const q of questions) {
-    const list = questionsByQuiz.get(q.quiz_id) ?? [];
-    list.push({
-      ...q,
-      options: optionsByQuestion.get(q.id) ?? [],
-    });
-    questionsByQuiz.set(q.quiz_id, list);
-  }
-
-  return quizzes.map((quiz) => ({
-    ...quiz,
-    questions: questionsByQuiz.get(quiz.id) ?? [],
-  }));
+  return (quizzesData ?? []).map(mapEmbeddedQuizToFull);
 }
 
 /**
- * Carga un único quiz completo por ID.
+ * Carga un único quiz completo por ID en 1 sola consulta.
  */
 export async function fetchSingleQuizFull(
   supabase: SupabaseClient,
@@ -218,40 +202,12 @@ export async function fetchSingleQuizFull(
 ): Promise<QuizFull | null> {
   const { data: quiz } = await supabase
     .from('quizzes')
-    .select('*')
+    .select('*, quiz_questions(*, quiz_options(*))')
     .eq('id', quizId)
-    .maybeSingle<QuizRow>();
+    .maybeSingle<QuizFullEmbedded>();
 
   if (!quiz) return null;
-
-  const { data: questionsData } = await supabase
-    .from('quiz_questions')
-    .select('*')
-    .eq('quiz_id', quiz.id)
-    .order('sort_order', { ascending: true })
-    .returns<QuizQuestionRow[]>();
-
-  const questions = questionsData ?? [];
-  const questionIds = questions.map((q) => q.id);
-
-  let options: QuizOptionRow[] = [];
-  if (questionIds.length > 0) {
-    const { data: optionsData } = await supabase
-      .from('quiz_options')
-      .select('*')
-      .in('question_id', questionIds)
-      .order('sort_order', { ascending: true })
-      .returns<QuizOptionRow[]>();
-    options = optionsData ?? [];
-  }
-
-  return {
-    ...quiz,
-    questions: questions.map((q) => ({
-      ...q,
-      options: options.filter((o) => o.question_id === q.id),
-    })),
-  };
+  return mapEmbeddedQuizToFull(quiz);
 }
 
 /**
@@ -296,54 +252,33 @@ export async function buildQuizResultsDashboard(params: {
 }): Promise<QuizResultsDashboardData> {
   const { supabase, quiz, studentId } = params;
 
+  type EmbeddedStudentUser = Pick<
+    UserRow,
+    'id' | 'first_name' | 'paternal_surname' | 'maternal_surname' | 'group_code'
+  >;
+
+  interface SubmissionWithUser extends QuizSubmissionRow {
+    users?: EmbeddedStudentUser | EmbeddedStudentUser[] | null;
+  }
+
   const { data: submissionsData } = await supabase
     .from('quiz_submissions')
-    .select('*')
+    .select(
+      '*, users(id, first_name, paternal_surname, maternal_surname, group_code)'
+    )
     .eq('quiz_id', quiz.id)
     .order('correct_count', { ascending: false })
     .order('elapsed_ms', { ascending: true })
     .order('submitted_at', { ascending: true })
-    .returns<QuizSubmissionRow[]>();
+    .returns<SubmissionWithUser[]>();
 
   const submissions = submissionsData ?? [];
   const totalSubmissions = submissions.length;
 
-  // Hidratar nombres de estudiantes para el Top 3
+  // Hidratar nombres de estudiantes para el Top 3 directamente desde el JOIN
   const topCandidates = submissions.slice(0, 3);
-  const userMap = new Map<
-    string,
-    Pick<
-      UserRow,
-      'id' | 'first_name' | 'paternal_surname' | 'maternal_surname' | 'group_code'
-    >
-  >();
-
-  if (topCandidates.length > 0) {
-    const topUserIds = topCandidates.map((s) => s.student_id);
-    const { data: usersData } = await supabase
-      .from('users')
-      .select('id, first_name, paternal_surname, maternal_surname, group_code')
-      .in('id', topUserIds)
-      .returns<
-        Array<
-          Pick<
-            UserRow,
-            | 'id'
-            | 'first_name'
-            | 'paternal_surname'
-            | 'maternal_surname'
-            | 'group_code'
-          >
-        >
-      >();
-
-    for (const u of usersData ?? []) {
-      userMap.set(u.id, u);
-    }
-  }
-
   const topThree: LeaderboardEntry[] = topCandidates.map((sub, idx) => {
-    const u = userMap.get(sub.student_id);
+    const u = Array.isArray(sub.users) ? sub.users[0] : sub.users;
     return {
       rank: idx + 1,
       student_id: sub.student_id,

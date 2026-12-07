@@ -4,6 +4,7 @@ import {
   parseGoogleSlidesShareUrl,
   syncGoogleSlidesToSupabaseStorage,
 } from '@/lib/google-slides';
+import { validateBackgroundImageUrl } from '@/lib/subjects';
 import { createServiceSupabaseClient } from '@/lib/supabase/server';
 import type { SessionResourceRow, SessionRow } from '@/types/database';
 
@@ -44,6 +45,7 @@ export async function POST(request: Request) {
       session_date?: unknown;
       start_time?: unknown;
       end_time?: unknown;
+      background_image_url?: unknown;
       google_slides_url?: unknown;
       resources?: unknown;
     };
@@ -61,6 +63,7 @@ export async function POST(request: Request) {
       typeof body.google_slides_url === 'string'
         ? body.google_slides_url.trim()
         : '';
+    const bgUrlValidation = validateBackgroundImageUrl(body.background_image_url);
 
     if (!subjectId || !title || !sessionDate || !startTime || !endTime) {
       return NextResponse.json(
@@ -68,6 +71,13 @@ export async function POST(request: Request) {
           error:
             'Materia, título de la sesión, fecha, hora de inicio y hora de fin son obligatorios.',
         },
+        { status: 400 }
+      );
+    }
+
+    if (!bgUrlValidation.valid) {
+      return NextResponse.json(
+        { error: bgUrlValidation.error ?? 'URL de imagen de fondo inválida.' },
         { status: 400 }
       );
     }
@@ -104,6 +114,7 @@ export async function POST(request: Request) {
         session_date: sessionDate,
         start_time: startTime,
         end_time: endTime,
+        background_image_url: bgUrlValidation.value,
         google_slides_url: googleSlidesUrl || null,
         total_slides: 0,
         current_slide_index: 1,

@@ -19,6 +19,7 @@ async function getPdfJsModule(): Promise<typeof import('pdfjs-dist')> {
 
 /**
  * Carga y memoriza un documento PDF en el navegador a partir de su URL de Supabase Storage.
+ * Habilita streaming / range requests para pintar la diapositiva 1 sin esperar el archivo completo.
  */
 export async function loadPdfDocument(pdfUrl: string): Promise<PDFDocumentProxy> {
   const existing = documentCache.get(pdfUrl);
@@ -31,6 +32,8 @@ export async function loadPdfDocument(pdfUrl: string): Promise<PDFDocumentProxy>
     const loadingTask = pdfjs.getDocument({
       url: pdfUrl,
       cMapPacked: true,
+      disableAutoFetch: false,
+      disableStream: false,
     });
     return await loadingTask.promise;
   })();
@@ -43,6 +46,15 @@ export async function loadPdfDocument(pdfUrl: string): Promise<PDFDocumentProxy>
   return loadPromise;
 }
 
+/**
+ * Precarga silenciosamente el motor pdf.js y el documento PDF (ideal al pasar el cursor
+ * sobre una tarjeta de sesión o al montar el visor antes de medir el contenedor).
+ */
+export function preloadPdfDocument(pdfUrl: string | null | undefined): void {
+  if (!pdfUrl || typeof window === 'undefined') return;
+  void loadPdfDocument(pdfUrl).catch(() => undefined);
+}
+
 export interface RenderedSlideBitmap {
   canvas: HTMLCanvasElement;
   logicalWidth: number;
@@ -51,7 +63,7 @@ export interface RenderedSlideBitmap {
 
 /**
  * Renderiza una página específica del PDF en un canvas fuera de pantalla a alta resolución
- * respetando `devicePixelRatio` para máxima nitidez en texto académico y fórmulas.
+ * respetando `devicePixelRatio` (tope 2x para máxima nitidez con 36% menos trabajo de rasterizado).
  */
 export async function renderSlideOffscreen(params: {
   pdfDoc: PDFDocumentProxy;
@@ -79,7 +91,7 @@ export async function renderSlideOffscreen(params: {
         (typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1),
       1
     ),
-    2.5
+    2
   );
 
   const logicalViewport = page.getViewport({ scale: logicalScale });

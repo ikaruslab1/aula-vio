@@ -51,6 +51,29 @@ export const DEFAULT_SEMESTER: SubjectSemester = 2;
 export const PHOTOGRAPHY_DEFAULT_BG_URL =
   'https://thumb.wikimedia.org/wikipedia/commons/thumb/5/5c/View_from_the_Window_at_Le_Gras%2C_Joseph_Nic%C3%A9phore_Ni%C3%A9pce.jpg/1920px-View_from_the_Window_at_Le_Gras%2C_Joseph_Nic%C3%A9phore_Ni%C3%A9pce.jpg?utm_source=es.wikipedia.org&utm_campaign=imageinfo&utm_content=thumbnail';
 
+export const DEFAULT_SESSION_CARD_BG_URLS: readonly string[] = [
+  'https://thumb.wikimedia.org/wikipedia/commons/thumb/5/5c/View_from_the_Window_at_Le_Gras%2C_Joseph_Nic%C3%A9phore_Ni%C3%A9pce.jpg/1920px-View_from_the_Window_at_Le_Gras%2C_Joseph_Nic%C3%A9phore_Ni%C3%A9pce.jpg',
+  'https://www.dzoom.org.es/wp-content/uploads/2018/02/composicion-iluminacion-7-734x393.jpg',
+];
+
+/**
+ * Respaldo seguro en caso de que la tabla `sessions` aún no haya corrido la migración 0003.
+ * Una vez aplicada la migración, los valores de BD siempre tienen prioridad.
+ */
+export function normalizeSessionBackgroundUrl<
+  T extends { background_image_url?: string | null },
+>(session: T, index: number): T & { background_image_url: string | null } {
+  const background_image_url =
+    session.background_image_url !== undefined
+      ? session.background_image_url
+      : (DEFAULT_SESSION_CARD_BG_URLS[index] ?? null);
+
+  return {
+    ...session,
+    background_image_url,
+  };
+}
+
 export function parseSemester(raw: unknown): SubjectSemester | null {
   const num =
     typeof raw === 'number'

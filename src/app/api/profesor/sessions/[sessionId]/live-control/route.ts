@@ -4,6 +4,7 @@ import { fetchSingleQuizFull, toPublicQuiz } from '@/lib/quiz-queries';
 import { toSessionBroadcastPayload } from '@/lib/session-live';
 import {
   broadcastToSessionChannel,
+  broadcastToSubjectChannel,
   createServiceSupabaseClient,
 } from '@/lib/supabase/server';
 import type { QuizPublic, QuizRow, SessionRow } from '@/types/database';
@@ -48,6 +49,14 @@ export async function POST(request: Request, context: RouteContext) {
     let activeQuizPublic: QuizPublic | null = null;
 
     if (action === 'start_live') {
+      if (session.is_live && !session.has_ended) {
+        return NextResponse.json({
+          session,
+          active_quiz_public: null,
+          server_now: new Date().toISOString(),
+        });
+      }
+
       const { data, error } = await supabase
         .from('sessions')
         .update({
@@ -66,6 +75,14 @@ export async function POST(request: Request, context: RouteContext) {
       }
       updatedSession = data;
     } else if (action === 'end_live') {
+      if (!session.is_live && session.has_ended && !session.active_quiz_id) {
+        return NextResponse.json({
+          session,
+          active_quiz_public: null,
+          server_now: new Date().toISOString(),
+        });
+      }
+
       const { data, error } = await supabase
         .from('sessions')
         .update({
@@ -98,6 +115,15 @@ export async function POST(request: Request, context: RouteContext) {
 
       const maxSlide = Math.max(1, session.total_slides || 1);
       const clampedSlide = Math.min(Math.max(1, rawSlide), maxSlide);
+
+      // Evitar escritura a BD y broadcast redundante si la diapositiva no cambió
+      if (clampedSlide === session.current_slide_index) {
+        return NextResponse.json({
+          session,
+          active_quiz_public: null,
+          server_now: new Date().toISOString(),
+        });
+      }
 
       const { data, error } = await supabase
         .from('sessions')
@@ -277,10 +303,29 @@ export async function POST(request: Request, context: RouteContext) {
     }
 
     const serverNowIso = new Date().toISOString();
-    await broadcastToSessionChannel(sessionId, 'session_state', {
-      ...toSessionBroadcastPayload(updatedSession, serverNowIso),
-      active_quiz_public: activeQuizPublic,
-    });
+    const broadcastTasks: Promise<void>[] = [
+      broadcastToSessionChannel(sessionId, 'session_state', {
+        ...toSessionBroadcastPayload(updatedSession, serverNowIso),
+        active_quiz_public: activeQuizPublic,
+      }),
+    ];
+
+    // Notificar al tablero de sesiones únicamente cuando cambia el estado En vivo / Finalizado
+    if (action === 'start_live' || action === 'end_live') {
+      broadcastTasks.push(
+        broadcastToSubjectChannel(
+          updatedSession.subject_id,
+          'session_live_status',
+          {
+            session_id: updatedSession.id,
+            is_live: updatedSession.is_live,
+            has_ended: updatedSession.has_ended,
+          }
+        )
+      );
+    }
+
+    await Promise.all(broadcastTasks);
 
     return NextResponse.json({
       session: updatedSession,

@@ -1,9 +1,7 @@
 import { notFound, redirect } from 'next/navigation';
 import { StudentPresentationClient } from '@/components/classroom/StudentPresentationClient';
-import { getCurrentSessionUser } from '@/lib/auth';
-import { buildLiveSessionSnapshot } from '@/lib/session-live';
-import { createServiceSupabaseClient } from '@/lib/supabase/server';
-import type { SessionRow, SubjectRow } from '@/types/database';
+import { getVerifiedCookieClaims } from '@/lib/auth';
+import { loadLiveSessionPageBootstrap } from '@/lib/session-live';
 
 export const dynamic = 'force-dynamic';
 
@@ -14,45 +12,28 @@ interface PageProps {
 export default async function StudentSessionPresentationPage({
   params,
 }: PageProps) {
-  const user = await getCurrentSessionUser();
-  if (!user) {
+  const [claims, { sessionId }] = await Promise.all([
+    getVerifiedCookieClaims(),
+    params,
+  ]);
+
+  if (!claims) {
     redirect('/api/auth/logout');
   }
 
-  const { sessionId } = await params;
-  const supabase = createServiceSupabaseClient();
-
-  const { data: session } = await supabase
-    .from('sessions')
-    .select('*')
-    .eq('id', sessionId)
-    .maybeSingle<SessionRow>();
-
-  if (!session) {
+  const bootstrap = await loadLiveSessionPageBootstrap({ sessionId, claims });
+  if (bootstrap.status === 'unauthorized') {
+    redirect('/api/auth/logout');
+  }
+  if (bootstrap.status === 'not_found') {
     notFound();
   }
-
-  const { data: subject } = await supabase
-    .from('subjects')
-    .select('*')
-    .eq('id', session.subject_id)
-    .maybeSingle<SubjectRow>();
-
-  if (!subject || (!subject.is_active && user.role !== 'professor')) {
-    notFound();
-  }
-
-  const initialSnapshot = await buildLiveSessionSnapshot({
-    supabase,
-    session,
-    user,
-  });
 
   return (
     <StudentPresentationClient
-      user={user}
-      subject={subject}
-      initialSnapshot={initialSnapshot}
+      user={bootstrap.user}
+      subject={bootstrap.subject}
+      initialSnapshot={bootstrap.initialSnapshot}
     />
   );
 }

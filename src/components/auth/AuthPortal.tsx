@@ -1,5 +1,6 @@
 'use client';
 
+import dynamic from 'next/dynamic';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import {
@@ -14,7 +15,16 @@ import {
 } from 'lucide-react';
 import { formatFullName } from '@/types/database';
 import { ShiroLogo } from '@/components/brand/ShiroLogo';
-import AeroShards from './AeroShards';
+
+const AeroShards = dynamic(() => import('./AeroShards'), {
+  ssr: false,
+  loading: () => (
+    <div
+      aria-hidden="true"
+      className="h-full w-full bg-[radial-gradient(ellipse_at_28%_30%,rgba(121,121,121,0.18),transparent_60%),linear-gradient(180deg,#050505_0%,#000000_100%)]"
+    />
+  ),
+});
 
 interface LookupStudentPreview {
   id: string;
@@ -53,6 +63,7 @@ export function AuthPortal() {
     null
   );
   const [isDesktop, setIsDesktop] = useState(false);
+  const [mountAeroShards, setMountAeroShards] = useState(false);
   const [webGpuFailed, setWebGpuFailed] = useState(false);
 
   // Estado: Carrusel de género para "Bienvenido/a/e de vuelta" (cada 5s)
@@ -105,6 +116,18 @@ export function AuthPortal() {
     mediaQuery.addEventListener('change', handleChange);
     return () => mediaQuery.removeEventListener('change', handleChange);
   }, []);
+
+  // Diferir la inicialización pesada de WebGPU/vgpu hasta después del primer pintado del formulario
+  useEffect(() => {
+    if (!isDesktop) {
+      setMountAeroShards(false);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setMountAeroShards(true);
+    }, 60);
+    return () => window.clearTimeout(timer);
+  }, [isDesktop]);
 
   useEffect(() => {
     const interval = window.setInterval(() => {
@@ -201,11 +224,13 @@ export function AuthPortal() {
       if (data.status === 'professor_pin_required') {
         setShowProfessorPin(true);
         setProfessorPin('');
+        router.prefetch('/materias');
         return;
       }
 
       if (data.status === 'found_student' && data.student) {
         setPendingStudent(data.student as LookupStudentPreview);
+        router.prefetch('/materias');
         return;
       }
 
@@ -241,7 +266,6 @@ export function AuthPortal() {
       }
 
       router.push(data.redirectTo || '/materias');
-      router.refresh();
     } catch {
       setLoginError('Error de red al validar el PIN docente.');
     } finally {
@@ -269,7 +293,6 @@ export function AuthPortal() {
       }
 
       router.push(data.redirectTo || '/materias');
-      router.refresh();
     } catch {
       setPendingStudent(null);
       setLoginError('Error de conexión al confirmar tu identidad.');
@@ -303,7 +326,6 @@ export function AuthPortal() {
       }
 
       router.push(data.redirectTo || '/materias');
-      router.refresh();
     } catch {
       setRegisterError('Error de red al registrar la cuenta.');
     } finally {
@@ -332,10 +354,10 @@ export function AuthPortal() {
 
   return (
     <div className="relative min-h-screen w-full bg-white lg:h-screen lg:overflow-hidden lg:bg-black">
-      {/* Animación WebGPU en todo el fondo (solo en escritorio; desactivada en móvil) */}
+      {/* Animación WebGPU en todo el fondo (solo en escritorio; carga diferida tras el primer pintado) */}
       {isDesktop && (
         <div className="fixed inset-0 z-0 bg-black">
-          {!webGpuFailed ? (
+          {mountAeroShards && !webGpuFailed ? (
             <AeroShards
               shardColor="#797979"
               accentColor="#000000"

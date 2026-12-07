@@ -3,7 +3,10 @@ import {
   SubjectsBoardClient,
   type SubjectWithMeta,
 } from '@/components/subjects/SubjectsBoardClient';
-import { getCurrentSessionUser } from '@/lib/auth';
+import {
+  getVerifiedCookieClaims,
+  hydrateSessionUserFromClaims,
+} from '@/lib/auth';
 import { normalizeSubjectDisplayFields } from '@/lib/subjects';
 import { createServiceSupabaseClient } from '@/lib/supabase/server';
 import { getMexicoWeekdayName } from '@/lib/timezone';
@@ -12,43 +15,61 @@ import type { SubjectRow } from '@/types/database';
 export const dynamic = 'force-dynamic';
 
 export default async function MateriasPage() {
-  const user = await getCurrentSessionUser();
-  if (!user) {
+  const claims = await getVerifiedCookieClaims();
+  if (!claims) {
     redirect('/api/auth/logout');
   }
 
   const supabase = createServiceSupabaseClient();
 
-  const { data: subjectsData } = await supabase
-    .from('subjects')
-    .select('*')
-    .eq('is_active', true)
-    .order('created_at', { ascending: true })
-    .returns<SubjectRow[]>();
+  // Ejecutar usuario, materias activas y conteo/estado de sesiones en 1 solo viaje paralelo
+  const [user, subjectsRes, sessionsRes] = await Promise.all([
+    hydrateSessionUserFromClaims(claims),
+    supabase
+      .from('subjects')
+      .select('*')
+      .eq('is_active', true)
+      .order('created_at', { ascending: true })
+      .returns<SubjectRow[]>(),
+    supabase
+      .from('sessions')
+      .select('subject_id, is_live')
+      .returns<Array<{ subject_id: string; is_live: boolean }>>(),
+  ]);
 
-  const subjects = (subjectsData ?? []).map((subj) =>
+  if (!user) {
+    redirect('/api/auth/logout');
+  }
+
+  const subjects = (subjectsRes.data ?? []).map((subj) =>
     normalizeSubjectDisplayFields(subj)
   );
 
-  // Consultar conteo de sesiones y cuáles están en vivo
-  let sessionRows: Array<{ subject_id: string; is_live: boolean }> = [];
-  if (subjects.length > 0) {
-    const subjectIds = subjects.map((s) => s.id);
-    const { data: sData } = await supabase
-      .from('sessions')
-      .select('subject_id, is_live')
-      .in('subject_id', subjectIds)
-      .returns<Array<{ subject_id: string; is_live: boolean }>>();
-    sessionRows = sData ?? [];
+  // Agrupar sesiones por materia en O(n)
+  const sessionStatsBySubject = new Map<
+    string,
+    { count: number; hasLive: boolean }
+  >();
+  for (const row of sessionsRes.data ?? []) {
+    const prev = sessionStatsBySubject.get(row.subject_id);
+    if (prev) {
+      prev.count += 1;
+      if (row.is_live) prev.hasLive = true;
+    } else {
+      sessionStatsBySubject.set(row.subject_id, {
+        count: 1,
+        hasLive: row.is_live,
+      });
+    }
   }
 
   const subjectsWithMeta: SubjectWithMeta[] = subjects
     .map((subj) => {
-      const related = sessionRows.filter((r) => r.subject_id === subj.id);
+      const stats = sessionStatsBySubject.get(subj.id);
       return {
         ...subj,
-        sessions_count: related.length,
-        has_live_session: related.some((r) => r.is_live),
+        sessions_count: stats?.count ?? 0,
+        has_live_session: stats?.hasLive ?? false,
       };
     })
     .sort((a, b) => {

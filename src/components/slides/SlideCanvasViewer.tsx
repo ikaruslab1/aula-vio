@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { AlertCircle, FileWarning, Loader2 } from 'lucide-react';
 import {
   loadPdfDocument,
+  preloadPdfDocument,
   renderSlideOffscreen,
   type RenderedSlideBitmap,
 } from '@/lib/pdf-client';
@@ -61,11 +62,14 @@ export function SlideCanvasViewer({
     return () => observer.disconnect();
   }, []);
 
-  // Limpiar caché de bitmaps cuando cambia la URL del PDF
+  // Limpiar caché de bitmaps e iniciar precarga inmediata del PDF en paralelo con la medición del contenedor
   useEffect(() => {
     cacheRef.current.clear();
     setError(null);
     setLoading(Boolean(pdfUrl));
+    if (pdfUrl) {
+      preloadPdfDocument(pdfUrl);
+    }
   }, [pdfUrl]);
 
   useEffect(() => {
@@ -140,12 +144,26 @@ export function SlideCanvasViewer({
         setLoading(false);
         setError(null);
 
-        // Precargar diapositivas adyacentes (actual - 1 y actual + 1) en segundo plano
-        if (clampedSlide + 1 <= maxPages) {
-          void getOrRenderSlide(clampedSlide + 1);
-        }
-        if (clampedSlide - 1 >= 1) {
-          void getOrRenderSlide(clampedSlide - 1);
+        // Precargar diapositivas adyacentes en segundo plano sin competir con el pintado actual
+        const schedulePreload = () => {
+          if (cancelled) return;
+          if (clampedSlide + 1 <= maxPages) {
+            void getOrRenderSlide(clampedSlide + 1);
+          }
+          if (clampedSlide - 1 >= 1) {
+            void getOrRenderSlide(clampedSlide - 1);
+          }
+        };
+        const win = window as Window & {
+          requestIdleCallback?: (
+            cb: () => void,
+            opts?: { timeout: number }
+          ) => number;
+        };
+        if (typeof win.requestIdleCallback === 'function') {
+          win.requestIdleCallback(schedulePreload, { timeout: 300 });
+        } else {
+          globalThis.setTimeout(schedulePreload, 40);
         }
       } catch (err) {
         if (cancelled) return;

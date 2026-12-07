@@ -1,30 +1,40 @@
 'use client';
 
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
   AlertCircle,
-  ArrowLeft,
+  ArrowRight,
   Calendar,
   Check,
   Clock,
   ExternalLink,
   Eye,
   FileText,
+  ImageIcon,
   Layers,
   Link2,
   ListChecks,
   Loader2,
+  LogOut,
   MonitorPlay,
   Pencil,
   Plus,
   Radio,
   RefreshCw,
+  RotateCcw,
   Smartphone,
   Trash2,
   X,
 } from 'lucide-react';
-import { getBrowserSupabaseClient } from '@/lib/supabase/client';
+import { ShiroLogo } from '@/components/brand/ShiroLogo';
+import {
+  DashboardBranchedNav,
+  type NavSubjectSummary,
+} from '@/components/navigation/DashboardBranchedNav';
+import TiltedCard, { TiltedCardLayer } from '@/components/ui/TiltedCard';
+import { getSemesterMeta } from '@/lib/subjects';
 import { getSubjectAccentStyle } from '@/lib/theme';
 import {
   formatSessionDateLong,
@@ -33,11 +43,12 @@ import {
   isSessionInReviewMode,
   isSessionTodayInMexico,
 } from '@/lib/timezone';
-import type {
-  SessionResourceRow,
-  SessionRow,
-  SessionUser,
-  SubjectRow,
+import {
+  formatFullName,
+  type SessionResourceRow,
+  type SessionRow,
+  type SessionUser,
+  type SubjectRow,
 } from '@/types/database';
 
 export interface SessionCardItem extends SessionRow {
@@ -48,6 +59,7 @@ export interface SessionCardItem extends SessionRow {
 interface SubjectSessionsClientProps {
   user: SessionUser;
   subject: SubjectRow;
+  allSubjects: NavSubjectSummary[];
   initialSessions: SessionCardItem[];
 }
 
@@ -59,10 +71,13 @@ interface EditableResourceItem {
 export function SubjectSessionsClient({
   user,
   subject,
+  allSubjects,
   initialSessions,
 }: SubjectSessionsClientProps) {
+  const router = useRouter();
   const isProfessor = user.role === 'professor';
   const [sessions, setSessions] = useState<SessionCardItem[]>(initialSessions);
+  const [loggingOut, setLoggingOut] = useState(false);
 
   // Modal crear/editar sesión
   const [modalOpen, setModalOpen] = useState(false);
@@ -75,6 +90,7 @@ export function SubjectSessionsClient({
     formatShortTime(subject.start_time)
   );
   const [endTime, setEndTime] = useState(formatShortTime(subject.end_time));
+  const [backgroundImageUrl, setBackgroundImageUrl] = useState('');
   const [googleSlidesUrl, setGoogleSlidesUrl] = useState('');
   const [resources, setResources] = useState<EditableResourceItem[]>([]);
   const [saving, setSaving] = useState(false);
@@ -84,45 +100,101 @@ export function SubjectSessionsClient({
   const [resyncingId, setResyncingId] = useState<string | null>(null);
   const [feedbackBanner, setFeedbackBanner] = useState<string | null>(null);
 
-  // Suscripción Realtime a cambios de estado `is_live` / `has_ended` / `total_slides` de la materia
-  useEffect(() => {
-    let channel: ReturnType<
-      ReturnType<typeof getBrowserSupabaseClient>['channel']
-    > | null = null;
+  const hasWatchableSession = useMemo(
+    () =>
+      sessions.some(
+        (s) => s.is_live || isSessionTodayInMexico(s.session_date)
+      ),
+    [sessions]
+  );
 
-    try {
-      const supabase = getBrowserSupabaseClient();
-      channel = supabase
-        .channel(`subject-sessions:${subject.id}`)
-        .on(
-          'postgres_changes',
-          {
-            event: 'UPDATE',
-            schema: 'public',
-            table: 'sessions',
-            filter: `subject_id=eq.${subject.id}`,
-          },
-          (payload) => {
-            const updated = payload.new as SessionRow;
-            setSessions((prev) =>
-              prev.map((item) =>
-                item.id === updated.id ? { ...item, ...updated } : item
-              )
-            );
-          }
-        )
-        .subscribe();
-    } catch {
-      // Ignorar si las llaves aún no están configuradas localmente
+  // Suscripción ligera por Broadcast (sin postgres_changes ni WAL/RLS) solo si hay clase hoy o en vivo
+  useEffect(() => {
+    if (!hasWatchableSession && !isProfessor) {
+      return;
     }
 
-    return () => {
-      if (channel) {
+    let active = true;
+    let cleanup: (() => Promise<void>) | null = null;
+    let hideTimer: number | null = null;
+
+    const connect = async () => {
+      if (!active || cleanup) return;
+      try {
+        const { getBrowserSupabaseClient, releaseRealtimeChannels } =
+          await import('@/lib/supabase/client');
+        if (!active) return;
+
         const supabase = getBrowserSupabaseClient();
-        void supabase.removeChannel(channel);
+        const channel = supabase
+          .channel(`subject:${subject.id}`, {
+            config: { broadcast: { self: false } },
+          })
+          .on('broadcast', { event: 'session_live_status' }, ({ payload }) => {
+            const data = payload as {
+              session_id?: string;
+              is_live?: boolean;
+              has_ended?: boolean;
+            };
+            if (!data.session_id) return;
+            setSessions((prev) =>
+              prev.map((item) =>
+                item.id === data.session_id
+                  ? {
+                      ...item,
+                      is_live: data.is_live ?? item.is_live,
+                      has_ended: data.has_ended ?? item.has_ended,
+                    }
+                  : item
+              )
+            );
+          })
+          .subscribe();
+
+        cleanup = async () => {
+          await releaseRealtimeChannels([channel]);
+        };
+      } catch {
+        // Ignorar si las llaves aún no están configuradas localmente
       }
     };
-  }, [subject.id]);
+
+    const disconnect = () => {
+      const fn = cleanup;
+      cleanup = null;
+      if (fn) void fn();
+    };
+
+    void connect();
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        if (hideTimer === null) {
+          hideTimer = window.setTimeout(() => {
+            hideTimer = null;
+            if (document.visibilityState === 'hidden') {
+              disconnect();
+            }
+          }, 30_000);
+        }
+      } else {
+        if (hideTimer !== null) {
+          window.clearTimeout(hideTimer);
+          hideTimer = null;
+        }
+        void connect();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      active = false;
+      if (hideTimer !== null) window.clearTimeout(hideTimer);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      disconnect();
+    };
+  }, [subject.id, hasWatchableSession, isProfessor]);
 
   const sortedSessions = useMemo(() => {
     return [...sessions].sort((a, b) => {
@@ -132,12 +204,23 @@ export function SubjectSessionsClient({
     });
   }, [sessions]);
 
+  async function handleLogout() {
+    setLoggingOut(true);
+    try {
+      await fetch('/api/auth/logout', { method: 'POST' });
+      router.push('/');
+    } catch {
+      window.location.href = '/api/auth/logout';
+    }
+  }
+
   function openCreateModal() {
     setEditingSession(null);
     setTitle('');
     setSessionDate(getMexicoDateISO());
     setStartTime(formatShortTime(subject.start_time));
     setEndTime(formatShortTime(subject.end_time));
+    setBackgroundImageUrl('');
     setGoogleSlidesUrl('');
     setResources([]);
     setFormError(null);
@@ -150,6 +233,7 @@ export function SubjectSessionsClient({
     setSessionDate(sess.session_date.slice(0, 10));
     setStartTime(formatShortTime(sess.start_time));
     setEndTime(formatShortTime(sess.end_time));
+    setBackgroundImageUrl(sess.background_image_url ?? '');
     setGoogleSlidesUrl(sess.google_slides_url ?? '');
     setResources(
       sess.resources.map((r) => ({
@@ -214,6 +298,7 @@ export function SubjectSessionsClient({
           session_date: sessionDate,
           start_time: startTime,
           end_time: endTime,
+          background_image_url: backgroundImageUrl.trim() || null,
           google_slides_url: trimmedSlides,
           resources: resources.filter(
             (r) => r.title.trim() !== '' && r.url.trim() !== ''
@@ -330,296 +415,494 @@ export function SubjectSessionsClient({
   }
 
   const subjectThemeStyle = getSubjectAccentStyle(subject.accent_color);
+  const semesterMeta = getSemesterMeta(subject.semester);
 
   return (
-    <div style={subjectThemeStyle} className="space-y-8">
-      {/* Cabecera de la materia */}
-      <div className="rounded-2xl border border-white/10 bg-[#11131A] p-6 sm:p-8">
-        <Link
-          href="/materias"
-          className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-400 transition hover:text-white"
-        >
-          <ArrowLeft className="h-3.5 w-3.5" />
-          Volver a todas las materias
-        </Link>
-
-        <div className="mt-4 flex flex-col justify-between gap-4 lg:flex-row lg:items-end">
-          <div>
-            <div className="flex flex-wrap items-center gap-2.5">
-              <span className="badge-accent rounded-lg px-2.5 py-1 font-mono text-xs font-semibold">
-                Grupo {subject.group_code}
+    <div
+      style={subjectThemeStyle}
+      className="grid min-h-screen w-full grid-cols-1 bg-white text-black lg:h-screen lg:grid-cols-6 lg:overflow-hidden"
+    >
+      {/* ====================================================================
+          SECCIÓN IZQUIERDA (2 de 6 espacios en escritorio)
+         ==================================================================== */}
+      <aside className="flex flex-col justify-between border-b border-neutral-200 bg-white px-6 py-7 sm:px-10 lg:col-span-2 lg:h-full lg:border-b-0 lg:border-r lg:border-neutral-200 lg:px-10 lg:py-9 xl:px-12 xl:py-10">
+        {/* Parte superior: Marca + Navegación */}
+        <div className="space-y-6">
+          <div className="flex items-center justify-between gap-4">
+            <Link
+              href="/materias"
+              className="group inline-flex items-center gap-3 text-black transition hover:opacity-80"
+            >
+              <span className="flex h-10 w-10 items-center justify-center rounded-xl border border-neutral-200 bg-white">
+                <ShiroLogo className="h-7 w-7" aria-hidden="true" />
               </span>
-              <span className="text-xs text-zinc-400">
-                {subject.schedule_days.join(', ')} ·{' '}
-                {formatShortTime(subject.start_time)} –{' '}
-                {formatShortTime(subject.end_time)} h
+              <span className="flex flex-col leading-tight">
+                <span className="text-sm font-bold tracking-tight text-black">
+                  Shiro-03
+                </span>
+                <span className="text-[11px] font-normal text-neutral-500">
+                  Aula interactiva en tiempo real
+                </span>
+              </span>
+            </Link>
+          </div>
+
+          <DashboardBranchedNav
+            subjects={allSubjects}
+            activePath={`/materias/${subject.id}`}
+            isProfessor={isProfessor}
+          />
+        </div>
+
+        {/* Parte central: Información de la materia + Perfil del usuario */}
+        <div className="my-8 space-y-6 lg:my-auto lg:py-4">
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <span
+                className="text-xs font-bold uppercase tracking-[0.16em]"
+                style={{ color: 'var(--subject-accent)' }}
+              >
+                {semesterMeta.ordinal} Semestre
+              </span>
+              <span className="text-neutral-300">·</span>
+              <span className="font-mono text-xs font-semibold uppercase tracking-[0.14em] text-neutral-600">
+                Grupo {subject.group_code}
               </span>
             </div>
 
-            <h1 className="mt-3 text-2xl font-semibold tracking-tight text-white sm:text-3xl">
+            <h1 className="mt-2.5 text-3xl font-bold tracking-tight text-black xl:text-4xl">
               {subject.name}
             </h1>
+
+            <div className="mt-3 space-y-1 text-xs leading-relaxed text-neutral-600">
+              <p className="font-medium">
+                {subject.schedule_days?.length
+                  ? subject.schedule_days.join(' · ')
+                  : 'Horario por definir'}{' '}
+                ·{' '}
+                <span className="font-mono">
+                  {formatShortTime(subject.start_time)} –{' '}
+                  {formatShortTime(subject.end_time)} h
+                </span>
+              </p>
+              <p className="text-neutral-500">
+                {sortedSessions.length}{' '}
+                {sortedSessions.length === 1
+                  ? 'sesión programada'
+                  : 'sesiones programadas'}
+                {isProfessor
+                  ? ' · Haz clic en una tarjeta para abrir las acciones docentes.'
+                  : ' · Selecciona una tarjeta para entrar a la presentación.'}
+              </p>
+            </div>
+          </div>
+
+          <div className="border-t border-neutral-200 pt-4">
+            <p className="font-mono text-xs text-neutral-500">
+              {isProfessor
+                ? `Docente · ${user.account_number}`
+                : `Grupo ${user.group_code} · ${user.account_number}`}
+            </p>
+            <p className="mt-0.5 text-sm font-semibold text-black">
+              {formatFullName(user)}
+            </p>
           </div>
 
           {isProfessor && (
-            <button
-              type="button"
-              onClick={openCreateModal}
-              className="btn-accent inline-flex items-center gap-2 self-start rounded-xl px-4 py-2.5 text-xs font-semibold lg:self-auto"
-            >
-              <Plus className="h-4 w-4" />
-              Nueva sesión de clase
-            </button>
+            <div className="pt-1">
+              <button
+                type="button"
+                onClick={openCreateModal}
+                className="inline-flex items-center gap-2 bg-black px-5 py-2.5 text-xs font-semibold uppercase tracking-wider text-white transition hover:bg-neutral-800"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Nueva sesión de clase
+              </button>
+            </div>
           )}
         </div>
-      </div>
 
-      {feedbackBanner && (
-        <div className="flex items-center gap-2.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200">
-          <Check className="h-4 w-4 shrink-0 text-emerald-400" />
-          <span>{feedbackBanner}</span>
+        {/* Parte inferior: Cerrar sesión */}
+        <div className="flex items-center justify-between gap-4 border-t border-neutral-100 pt-5">
+          <button
+            type="button"
+            onClick={handleLogout}
+            disabled={loggingOut}
+            className="inline-flex items-center gap-2 text-xs font-medium text-neutral-600 transition hover:text-black disabled:opacity-50"
+          >
+            <LogOut className="h-3.5 w-3.5" />
+            <span>{loggingOut ? 'Saliendo...' : 'Cerrar sesión'}</span>
+          </button>
         </div>
-      )}
+      </aside>
 
-      {/* Lista cronológica de sesiones */}
-      {sortedSessions.length === 0 ? (
-        <div className="flex flex-col items-center justify-center rounded-2xl border border-white/8 bg-[#11131A] px-6 py-16 text-center">
-          <Layers className="h-10 w-10 text-zinc-600" />
-          <h2 className="mt-4 text-base font-semibold text-white">
-            Aún no hay sesiones programadas en esta materia
-          </h2>
-          <p className="mt-1 max-w-md text-sm text-zinc-400">
-            {isProfessor
-              ? 'Agrega una sesión con tu enlace compartido de Google Slides para extraer automáticamente las diapositivas en alta definición.'
-              : 'Cuando el profesor publique las sesiones del curso aparecerán ordenadas aquí.'}
-          </p>
-        </div>
-      ) : (
-        <div className="space-y-4">
-          {sortedSessions.map((sess, idx) => {
-            const isToday = isSessionTodayInMexico(sess.session_date);
-            const isHighlighted = sess.is_live || isToday;
-            const inReview = isSessionInReviewMode(sess);
+      {/* ====================================================================
+          ÁREA DERECHA DE SESIONES (4 de 6 espacios en escritorio)
+         ==================================================================== */}
+      <main className="flex flex-col bg-white px-6 py-8 sm:px-8 lg:col-span-4 lg:h-full lg:overflow-y-auto lg:px-10 lg:py-10 xl:px-12 xl:py-12">
+        {feedbackBanner && (
+          <div className="mb-6 flex items-center gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
+            <Check className="h-4 w-4 shrink-0 text-emerald-600" />
+            <span>{feedbackBanner}</span>
+          </div>
+        )}
 
-            return (
-              <article
-                key={sess.id}
-                className={`relative rounded-2xl border p-5 transition sm:p-6 ${
-                  isHighlighted
-                    ? 'card-accent-glow bg-[#131722]'
-                    : 'border-white/8 bg-[#0E1017] opacity-85 hover:border-white/16 hover:opacity-100'
-                }`}
+        {sortedSessions.length === 0 ? (
+          <section className="flex flex-1 flex-col items-center justify-center py-16 text-center">
+            <Layers className="h-10 w-10 text-neutral-300" />
+            <h2 className="mt-4 text-base font-semibold text-black">
+              Aún no hay sesiones programadas en esta materia
+            </h2>
+            <p className="mt-1.5 max-w-md text-xs leading-relaxed text-neutral-500">
+              {isProfessor
+                ? 'Agrega una sesión con tu enlace compartido de Google Slides y una imagen de portada para mostrarla como tarjeta interactiva.'
+                : 'Cuando el profesor publique las sesiones del curso aparecerán ordenadas aquí.'}
+            </p>
+            {isProfessor && (
+              <button
+                type="button"
+                onClick={openCreateModal}
+                className="mt-6 inline-flex items-center gap-2 bg-black px-5 py-2.5 text-xs font-semibold uppercase tracking-wider text-white transition hover:bg-neutral-800"
               >
-                <div className="flex flex-col justify-between gap-5 lg:flex-row lg:items-center">
-                  {/* Información principal clickeable */}
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-mono text-xs text-zinc-500">
-                        Sesión {String(idx + 1).padStart(2, '0')}
+                <Plus className="h-3.5 w-3.5" />
+                Crear primera sesión
+              </button>
+            )}
+          </section>
+        ) : (
+          <div className="grid grid-cols-1 gap-8 md:grid-cols-2 2xl:grid-cols-3">
+            {sortedSessions.map((sess, idx) => {
+              const sessionNum = String(idx + 1).padStart(2, '0');
+              const isToday = isSessionTodayInMexico(sess.session_date);
+              const isHighlighted = sess.is_live || isToday;
+              const inReview = isSessionInReviewMode(sess);
+              const hasBgImage = Boolean(sess.background_image_url);
+
+              const backContent = isProfessor ? (
+                <div className="flex h-full w-full flex-col justify-between bg-[#11131A] p-5 text-white">
+                  {/* Barra superior de acento */}
+                  <div>
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <span
+                          className="font-mono text-[10px] font-bold uppercase tracking-[0.18em]"
+                          style={{ color: 'var(--subject-accent)' }}
+                        >
+                          Sesión {sessionNum} · Acciones
+                        </span>
+                        <h3 className="mt-1 line-clamp-2 text-sm font-semibold leading-snug text-white">
+                          {sess.title}
+                        </h3>
+                      </div>
+                      <span
+                        className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-white/15 bg-white/5 text-white/75 transition hover:bg-white/15 hover:text-white"
+                        title="Voltear tarjeta"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" />
                       </span>
-
-                      {sess.is_live && (
-                        <span className="btn-accent inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold">
-                          <Radio className="h-3 w-3 animate-pulse" />
-                          En vivo ahora
-                        </span>
-                      )}
-
-                      {isToday && !sess.is_live && (
-                        <span className="badge-accent inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold">
-                          Hoy
-                        </span>
-                      )}
-
-                      {inReview && !isHighlighted && (
-                        <span className="inline-flex items-center rounded-full border border-white/10 bg-white/5 px-2.5 py-0.5 text-[11px] text-zinc-400">
-                          Disponible para repaso
-                        </span>
-                      )}
                     </div>
 
-                    <Link
-                      href={`/sesiones/${sess.id}`}
-                      className="mt-2 block group"
-                    >
-                      <h2
-                        className={`text-lg font-semibold tracking-tight transition sm:text-xl ${
-                          isHighlighted
-                            ? 'text-white group-hover:opacity-90'
-                            : 'text-zinc-200 group-hover:text-white'
-                        }`}
-                      >
-                        {sess.title}
-                      </h2>
-                    </Link>
-
-                    <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-zinc-400">
-                      <span className="inline-flex items-center gap-1.5">
-                        <Calendar
-                          className="h-3.5 w-3.5"
-                          style={
-                            isHighlighted
-                              ? { color: 'var(--subject-accent)' }
-                              : undefined
-                          }
-                        />
-                        {formatSessionDateLong(sess.session_date)}
-                      </span>
-                      <span className="inline-flex items-center gap-1.5 font-mono">
-                        <Clock
-                          className="h-3.5 w-3.5"
-                          style={
-                            isHighlighted
-                              ? { color: 'var(--subject-accent)' }
-                              : undefined
-                          }
-                        />
-                        {formatShortTime(sess.start_time)} –{' '}
-                        {formatShortTime(sess.end_time)} h
-                      </span>
-                      <span className="inline-flex items-center gap-1.5">
-                        <FileText className="h-3.5 w-3.5 text-zinc-500" />
-                        {sess.total_slides > 0
-                          ? `${sess.total_slides} diapositivas`
-                          : 'Sin PDF sincronizado'}
-                      </span>
-                      {sess.quizzes_count > 0 && (
-                        <span className="inline-flex items-center gap-1.5">
-                          <ListChecks className="h-3.5 w-3.5 text-zinc-500" />
-                          {sess.quizzes_count}{' '}
-                          {sess.quizzes_count === 1 ? 'quiz' : 'quizzes'}
-                        </span>
-                      )}
-                      {sess.resources.length > 0 && (
-                        <span className="inline-flex items-center gap-1.5">
-                          <Link2 className="h-3.5 w-3.5 text-zinc-500" />
-                          {sess.resources.length}{' '}
-                          {sess.resources.length === 1 ? 'recurso' : 'recursos'}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Acciones según rol */}
-                  {!isProfessor ? (
-                    <div className="shrink-0">
-                      <Link
-                        href={`/sesiones/${sess.id}`}
-                        className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold transition ${
-                          isHighlighted
-                            ? 'btn-accent'
-                            : 'border border-white/12 bg-[#171A24] text-zinc-200 hover:bg-white/10 hover:text-white'
-                        }`}
-                      >
-                        {sess.is_live
-                          ? 'Entrar a clase en vivo'
-                          : inReview
-                            ? 'Repasar sesión'
-                            : 'Abrir presentación'}
-                      </Link>
-                    </div>
-                  ) : (
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Link
-                        href={`/profesor/sesiones/${sess.id}/quizzes`}
-                        className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#171B27] px-3 py-2 text-xs font-medium text-zinc-200 transition hover:border-white/25 hover:text-white"
-                      >
-                        <ListChecks className="h-3.5 w-3.5" />
-                        Editar quizzes
-                      </Link>
-
-                      <Link
-                        href={`/profesor/sesiones/${sess.id}/proyector`}
-                        target="_blank"
-                        className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#171B27] px-3 py-2 text-xs font-medium text-zinc-200 transition hover:border-white/25 hover:text-white"
-                      >
-                        <MonitorPlay className="h-3.5 w-3.5" />
-                        Abrir vista proyector
-                      </Link>
-
+                    {/* Acciones principales */}
+                    <div className="mt-4 grid grid-cols-2 gap-2">
                       <Link
                         href={`/profesor/sesiones/${sess.id}/control`}
-                        className="btn-accent inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold"
+                        onClick={(e) => e.stopPropagation()}
+                        className="btn-accent col-span-2 inline-flex items-center justify-center gap-2 rounded-xl px-3 py-2.5 text-xs font-semibold"
                       >
                         <Smartphone className="h-3.5 w-3.5" />
                         Abrir control remoto
                       </Link>
 
                       <Link
-                        href={`/sesiones/${sess.id}`}
-                        className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#171B27] px-3 py-2 text-xs font-medium text-zinc-300 transition hover:bg-white/10 hover:text-white"
+                        href={`/profesor/sesiones/${sess.id}/proyector`}
+                        target="_blank"
+                        onClick={(e) => e.stopPropagation()}
+                        className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/12 bg-white/5 px-2.5 py-2 text-[11px] font-medium text-white/90 transition hover:bg-white/12"
                       >
-                        <Eye className="h-3.5 w-3.5" />
-                        Ver como estudiante
+                        <MonitorPlay className="h-3.5 w-3.5 shrink-0" />
+                        <span className="truncate">Proyector</span>
                       </Link>
 
-                      {sess.google_slides_url && (
-                        <button
-                          type="button"
-                          onClick={() => handleResyncPdf(sess)}
-                          disabled={resyncingId === sess.id}
-                          title="Resincronizar PDF desde Google Slides"
-                          className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#171B27] px-2.5 py-2 text-xs font-medium text-zinc-300 transition hover:bg-white/10 hover:text-white disabled:opacity-50"
-                        >
-                          <RefreshCw
-                            className={`h-3.5 w-3.5 ${
-                              resyncingId === sess.id ? 'animate-spin' : ''
-                            }`}
-                          />
-                          <span className="hidden xl:inline">
-                            Resincronizar PDF
-                          </span>
-                        </button>
-                      )}
+                      <Link
+                        href={`/profesor/sesiones/${sess.id}/quizzes`}
+                        onClick={(e) => e.stopPropagation()}
+                        className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/12 bg-white/5 px-2.5 py-2 text-[11px] font-medium text-white/90 transition hover:bg-white/12"
+                      >
+                        <ListChecks className="h-3.5 w-3.5 shrink-0" />
+                        <span className="truncate">Quizzes</span>
+                      </Link>
 
+                      <Link
+                        href={`/sesiones/${sess.id}`}
+                        onClick={(e) => e.stopPropagation()}
+                        className="col-span-2 inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/12 bg-white/5 px-2.5 py-2 text-[11px] font-medium text-white/85 transition hover:bg-white/12 hover:text-white"
+                      >
+                        <Eye className="h-3.5 w-3.5 shrink-0" />
+                        <span>Ver como estudiante</span>
+                      </Link>
+                    </div>
+                  </div>
+
+                  {/* Utilidades inferiores: Resincronizar, Editar, Eliminar */}
+                  <div className="flex items-center justify-between gap-2 border-t border-white/10 pt-3">
+                    {sess.google_slides_url ? (
                       <button
                         type="button"
-                        onClick={() => openEditModal(sess)}
-                        title="Editar sesión y recursos"
-                        className="rounded-xl border border-white/10 bg-[#171B27] p-2 text-zinc-300 transition hover:bg-white/10 hover:text-white"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleResyncPdf(sess);
+                        }}
+                        disabled={resyncingId === sess.id}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-white/12 bg-white/5 px-2.5 py-1.5 text-[11px] font-medium text-white/85 transition hover:bg-white/15 disabled:opacity-50"
+                        title="Resincronizar PDF desde Google Slides"
                       >
-                        <Pencil className="h-3.5 w-3.5" />
+                        <RefreshCw
+                          className={`h-3 w-3 ${
+                            resyncingId === sess.id ? 'animate-spin' : ''
+                          }`}
+                        />
+                        <span>Resincronizar</span>
+                      </button>
+                    ) : (
+                      <span className="text-[11px] text-white/40">
+                        Sin Google Slides
+                      </span>
+                    )}
+
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openEditModal(sess);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-white/12 bg-white/5 px-2.5 py-1.5 text-[11px] font-medium text-white/90 transition hover:bg-white/15"
+                        title="Editar sesión y fondo"
+                      >
+                        <Pencil className="h-3 w-3" />
+                        <span>Editar</span>
                       </button>
 
                       <button
                         type="button"
-                        onClick={() => handleDeleteSession(sess)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleDeleteSession(sess);
+                        }}
+                        className="inline-flex items-center justify-center rounded-lg border border-white/12 bg-white/5 p-1.5 text-white/70 transition hover:border-red-400/50 hover:bg-red-500/20 hover:text-red-200"
                         title="Eliminar sesión"
-                        className="rounded-xl border border-white/10 bg-[#171B27] p-2 text-zinc-400 transition hover:border-red-500/40 hover:bg-red-500/15 hover:text-red-300"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
                     </div>
-                  )}
+                  </div>
                 </div>
-              </article>
-            );
-          })}
-        </div>
-      )}
+              ) : null;
 
-      {/* Modal docente para crear / editar sesión */}
+              return (
+                <div
+                  key={sess.id}
+                  className="w-full"
+                  onMouseEnter={() => {
+                    router.prefetch(
+                      isProfessor
+                        ? `/profesor/sesiones/${sess.id}/control`
+                        : `/sesiones/${sess.id}`
+                    );
+                    if (sess.pdf_public_url) {
+                      void import('@/lib/pdf-client').then((mod) =>
+                        mod.preloadPdfDocument(sess.pdf_public_url!)
+                      );
+                    }
+                  }}
+                >
+                  <TiltedCard
+                    imageSrc={sess.background_image_url ?? undefined}
+                    altText={sess.title}
+                    captionText={`Sesión ${sessionNum} · ${sess.title}`}
+                    containerWidth="100%"
+                    containerHeight="360px"
+                    imageWidth="100%"
+                    imageHeight="360px"
+                    rotateAmplitude={12}
+                    scaleOnHover={1.04}
+                    glare={0.45}
+                    shadow={0.45}
+                    radius={18}
+                    introDelay={idx * 70}
+                    backContent={backContent}
+                    flipOnClick={isProfessor}
+                    onClick={
+                      !isProfessor
+                        ? () => router.push(`/sesiones/${sess.id}`)
+                        : undefined
+                    }
+                  >
+                    {/* Fondo de respaldo si la sesión no tiene imagen configurada */}
+                    {!hasBgImage && (
+                      <div
+                        aria-hidden="true"
+                        className="absolute inset-0"
+                        style={{
+                          background:
+                            'linear-gradient(145deg, var(--subject-accent) 0%, #11131A 100%)',
+                        }}
+                      />
+                    )}
+
+                    {/* Capa de contraste editorial para legibilidad del texto blanco */}
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/85 via-black/35 to-black/30"
+                    />
+
+                    {/* Tinte sutil del color de la materia si está en vivo */}
+                    {sess.is_live && (
+                      <div
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-0 opacity-25 mix-blend-multiply"
+                        style={{ backgroundColor: 'var(--subject-accent)' }}
+                      />
+                    )}
+
+                    {/* Contenido flotante en 3D */}
+                    <TiltedCardLayer
+                      depth={24}
+                      className="pointer-events-none flex flex-col justify-between p-6 text-white"
+                    >
+                      {/* Fila superior: número de sesión y badges de estado */}
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="inline-flex items-center rounded-full border border-white/30 bg-black/35 px-2.5 py-1 font-mono text-[10px] font-bold uppercase tracking-[0.16em] text-white backdrop-blur-xs">
+                          Sesión {sessionNum}
+                        </span>
+
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {sess.is_live && (
+                            <span
+                              className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-widest text-white shadow-sm"
+                              style={{
+                                backgroundColor: 'var(--subject-accent)',
+                              }}
+                            >
+                              <Radio className="h-2.5 w-2.5 animate-pulse" />
+                              En vivo
+                            </span>
+                          )}
+
+                          {isToday && !sess.is_live && (
+                            <span className="inline-flex items-center rounded-full border border-white/40 bg-white/20 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-widest text-white backdrop-blur-xs">
+                              Hoy
+                            </span>
+                          )}
+
+                          {inReview && !isHighlighted && (
+                            <span className="inline-flex items-center rounded-full border border-white/25 bg-black/40 px-2.5 py-0.5 text-[10px] font-medium uppercase tracking-widest text-white/90 backdrop-blur-xs">
+                              Repaso
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Bloque inferior: título, fecha/hora, conteos y CTA */}
+                      <div className="space-y-3.5">
+                        <div>
+                          <h2 className="line-clamp-2 text-xl font-bold leading-snug tracking-tight text-white drop-shadow-xs">
+                            {sess.title}
+                          </h2>
+
+                          <div className="mt-2.5 flex flex-wrap items-center gap-x-3.5 gap-y-1 text-[11px] text-white/85">
+                            <span className="inline-flex items-center gap-1.5">
+                              <Calendar className="h-3 w-3 text-white/75" />
+                              {formatSessionDateLong(sess.session_date)}
+                            </span>
+                            <span className="inline-flex items-center gap-1.5 font-mono">
+                              <Clock className="h-3 w-3 text-white/75" />
+                              {formatShortTime(sess.start_time)} –{' '}
+                              {formatShortTime(sess.end_time)} h
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 text-[10px] font-medium text-white/80">
+                          <span className="inline-flex items-center gap-1 rounded-md bg-white/12 px-2 py-0.5 backdrop-blur-xs">
+                            <FileText className="h-3 w-3" />
+                            {sess.total_slides > 0
+                              ? `${sess.total_slides} diapositivas`
+                              : 'Sin PDF'}
+                          </span>
+                          {sess.quizzes_count > 0 && (
+                            <span className="inline-flex items-center gap-1 rounded-md bg-white/12 px-2 py-0.5 backdrop-blur-xs">
+                              <ListChecks className="h-3 w-3" />
+                              {sess.quizzes_count}{' '}
+                              {sess.quizzes_count === 1 ? 'quiz' : 'quizzes'}
+                            </span>
+                          )}
+                          {sess.resources.length > 0 && (
+                            <span className="inline-flex items-center gap-1 rounded-md bg-white/12 px-2 py-0.5 backdrop-blur-xs">
+                              <Link2 className="h-3 w-3" />
+                              {sess.resources.length}{' '}
+                              {sess.resources.length === 1
+                                ? 'recurso'
+                                : 'recursos'}
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex items-center justify-between border-t border-white/20 pt-3 text-xs font-semibold text-white">
+                          <span>
+                            {isProfessor
+                              ? 'Clic para opciones'
+                              : sess.is_live
+                                ? 'Entrar a clase en vivo'
+                                : inReview
+                                  ? 'Repasar sesión'
+                                  : 'Abrir presentación'}
+                          </span>
+                          <span className="flex h-7 w-7 items-center justify-center rounded-full border border-white/50 bg-white/15 text-white backdrop-blur-xs">
+                            {isProfessor ? (
+                              <RotateCcw className="h-3.5 w-3.5" />
+                            ) : (
+                              <ArrowRight className="h-3.5 w-3.5" />
+                            )}
+                          </span>
+                        </div>
+                      </div>
+                    </TiltedCardLayer>
+                  </TiltedCard>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </main>
+
+      {/* ====================================================================
+          MODAL DOCENTE PARA CREAR / EDITAR SESIÓN
+         ==================================================================== */}
       {modalOpen && isProfessor && (
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
         >
-          <div className="max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-white/12 bg-[#141722] p-6 shadow-2xl">
-            <div className="flex items-center justify-between border-b border-white/8 pb-4">
+          <div className="max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-neutral-200 bg-white p-6 text-black shadow-2xl">
+            <div className="flex items-center justify-between border-b border-neutral-200 pb-4">
               <div>
-                <h2 className="text-lg font-semibold text-white">
-                  {editingSession ? 'Editar sesión de clase' : 'Nueva sesión de clase'}
+                <h2 className="text-lg font-semibold text-black">
+                  {editingSession
+                    ? 'Editar sesión de clase'
+                    : 'Nueva sesión de clase'}
                 </h2>
-                <p className="text-xs text-zinc-400">
-                  Configura horario, presentación de Google Slides y enlaces externos de apoyo.
+                <p className="text-xs text-neutral-500">
+                  Configura horario, imagen de fondo, presentación de Google
+                  Slides y enlaces externos de apoyo.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setModalOpen(false)}
                 disabled={saving}
-                className="rounded-lg p-1.5 text-zinc-400 transition hover:bg-white/10 hover:text-white"
+                className="rounded-lg p-1.5 text-neutral-400 transition hover:bg-neutral-100 hover:text-black"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -627,7 +910,7 @@ export function SubjectSessionsClient({
 
             <form onSubmit={handleSaveSession} className="mt-5 space-y-5">
               <div>
-                <label className="mb-1.5 block text-xs font-medium text-zinc-300">
+                <label className="mb-1.5 block text-xs font-medium text-neutral-700">
                   Título de la sesión *
                 </label>
                 <input
@@ -635,55 +918,75 @@ export function SubjectSessionsClient({
                   placeholder="Ej. Unidad 3: Retículas modulares y jerarquía tipográfica"
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
-                  className="w-full rounded-xl border border-white/12 bg-[#0B0D13] px-3.5 py-2.5 text-sm text-white outline-none focus:border-blue-500"
+                  className="w-full rounded-xl border border-neutral-300 bg-white px-3.5 py-2.5 text-sm text-black outline-none focus:border-black"
                   required
                 />
               </div>
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                 <div>
-                  <label className="mb-1.5 block text-xs font-medium text-zinc-300">
+                  <label className="mb-1.5 block text-xs font-medium text-neutral-700">
                     Fecha de la sesión *
                   </label>
                   <input
                     type="date"
                     value={sessionDate}
                     onChange={(e) => setSessionDate(e.target.value)}
-                    className="w-full rounded-xl border border-white/12 bg-[#0B0D13] px-3.5 py-2.5 font-mono text-sm text-white outline-none focus:border-blue-500"
+                    className="w-full rounded-xl border border-neutral-300 bg-white px-3.5 py-2.5 font-mono text-sm text-black outline-none focus:border-black"
                     required
                   />
                 </div>
                 <div>
-                  <label className="mb-1.5 block text-xs font-medium text-zinc-300">
+                  <label className="mb-1.5 block text-xs font-medium text-neutral-700">
                     Hora inicio *
                   </label>
                   <input
                     type="time"
                     value={startTime}
                     onChange={(e) => setStartTime(e.target.value)}
-                    className="w-full rounded-xl border border-white/12 bg-[#0B0D13] px-3.5 py-2.5 font-mono text-sm text-white outline-none focus:border-blue-500"
+                    className="w-full rounded-xl border border-neutral-300 bg-white px-3.5 py-2.5 font-mono text-sm text-black outline-none focus:border-black"
                     required
                   />
                 </div>
                 <div>
-                  <label className="mb-1.5 block text-xs font-medium text-zinc-300">
+                  <label className="mb-1.5 block text-xs font-medium text-neutral-700">
                     Hora término *
                   </label>
                   <input
                     type="time"
                     value={endTime}
                     onChange={(e) => setEndTime(e.target.value)}
-                    className="w-full rounded-xl border border-white/12 bg-[#0B0D13] px-3.5 py-2.5 font-mono text-sm text-white outline-none focus:border-blue-500"
+                    className="w-full rounded-xl border border-neutral-300 bg-white px-3.5 py-2.5 font-mono text-sm text-black outline-none focus:border-black"
                     required
                   />
                 </div>
               </div>
 
+              {/* URL de fondo de tarjeta */}
+              <div>
+                <label className="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-neutral-700">
+                  <ImageIcon className="h-3.5 w-3.5 text-neutral-500" />
+                  URL de imagen de fondo de la tarjeta
+                </label>
+                <input
+                  type="url"
+                  placeholder="https://ejemplo.com/imagen-sesion.jpg"
+                  value={backgroundImageUrl}
+                  onChange={(e) => setBackgroundImageUrl(e.target.value)}
+                  className="w-full rounded-xl border border-neutral-300 bg-white px-3.5 py-2.5 text-sm text-black outline-none focus:border-black"
+                />
+                <p className="mt-1.5 text-[11px] text-neutral-500">
+                  Opcional. Si se deja vacía, la tarjeta usará el color de
+                  acento de la materia.
+                </p>
+              </div>
+
               {/* Google Slides -> Supabase Storage */}
-              <div className="rounded-xl border border-white/8 bg-[#0C0E15] p-4">
+              <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <label className="text-xs font-medium text-zinc-200">
-                    Enlace compartido de Google Slides (con permiso de lectura público)
+                  <label className="text-xs font-medium text-neutral-800">
+                    Enlace compartido de Google Slides (con permiso de lectura
+                    público)
                   </label>
 
                   {editingSession && googleSlidesUrl.trim() && (
@@ -693,7 +996,7 @@ export function SubjectSessionsClient({
                         handleResyncPdf(editingSession, googleSlidesUrl.trim())
                       }
                       disabled={resyncingId === editingSession.id || saving}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-white/12 bg-[#181C29] px-2.5 py-1 text-xs font-medium text-zinc-200 transition hover:bg-white/10 disabled:opacity-50"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-300 bg-white px-2.5 py-1 text-xs font-medium text-neutral-800 transition hover:bg-neutral-100 disabled:opacity-50"
                     >
                       <RefreshCw
                         className={`h-3.5 w-3.5 ${
@@ -712,19 +1015,22 @@ export function SubjectSessionsClient({
                   placeholder="https://docs.google.com/presentation/d/1AbCdEfGhIjKlMnOpQrStUvWxYz/edit?usp=sharing"
                   value={googleSlidesUrl}
                   onChange={(e) => setGoogleSlidesUrl(e.target.value)}
-                  className="mt-2.5 w-full rounded-xl border border-white/12 bg-[#141722] px-3.5 py-2.5 font-mono text-xs text-white placeholder-zinc-600 outline-none focus:border-blue-500"
+                  className="mt-2.5 w-full rounded-xl border border-neutral-300 bg-white px-3.5 py-2.5 font-mono text-xs text-black placeholder-neutral-400 outline-none focus:border-black"
                 />
 
-                <p className="mt-2 text-[11px] leading-relaxed text-zinc-400">
-                  Usa el botón <strong>Compartir</strong> de Google Slides con acceso{' '}
-                  <em>&ldquo;Cualquier persona con el enlace: Lector&rdquo;</em>. El servidor descargará el PDF automáticamente y lo servirá desde Supabase Storage.
+                <p className="mt-2 text-[11px] leading-relaxed text-neutral-500">
+                  Usa el botón <strong>Compartir</strong> de Google Slides con
+                  acceso{' '}
+                  <em>&ldquo;Cualquier persona con el enlace: Lector&rdquo;</em>
+                  . El servidor descargará el PDF automáticamente y lo servirá
+                  desde Supabase Storage.
                 </p>
 
                 {editingSession?.pdf_public_url && (
-                  <div className="mt-2.5 flex items-center justify-between rounded-lg border border-emerald-500/25 bg-emerald-500/8 px-3 py-2 text-xs text-emerald-200">
+                  <div className="mt-2.5 flex items-center justify-between rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900">
                     <span>
-                      PDF sincronizado actualmente: {editingSession.total_slides}{' '}
-                      diapositivas
+                      PDF sincronizado actualmente:{' '}
+                      {editingSession.total_slides} diapositivas
                     </span>
                     <a
                       href={editingSession.pdf_public_url}
@@ -740,20 +1046,21 @@ export function SubjectSessionsClient({
               </div>
 
               {/* Recursos externos de apoyo */}
-              <div className="rounded-xl border border-white/8 bg-[#0C0E15] p-4">
+              <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-4">
                 <div className="flex items-center justify-between">
                   <div>
-                    <h3 className="text-xs font-medium text-zinc-200">
+                    <h3 className="text-xs font-medium text-neutral-800">
                       Enlaces externos de apoyo (botón &ldquo;Recursos&rdquo;)
                     </h3>
-                    <p className="text-[11px] text-zinc-500">
-                      Lecturas, repositorios, videos o plantillas para los estudiantes.
+                    <p className="text-[11px] text-neutral-500">
+                      Lecturas, repositorios, videos o plantillas para los
+                      estudiantes.
                     </p>
                   </div>
                   <button
                     type="button"
                     onClick={addResourceField}
-                    className="inline-flex items-center gap-1 rounded-lg border border-white/12 bg-[#181C29] px-2.5 py-1.5 text-xs font-medium text-zinc-200 transition hover:bg-white/10"
+                    className="inline-flex items-center gap-1 rounded-lg border border-neutral-300 bg-white px-2.5 py-1.5 text-xs font-medium text-neutral-800 transition hover:bg-neutral-100"
                   >
                     <Plus className="h-3.5 w-3.5" />
                     Agregar enlace
@@ -774,7 +1081,7 @@ export function SubjectSessionsClient({
                           onChange={(e) =>
                             updateResourceField(idx, 'title', e.target.value)
                           }
-                          className="rounded-lg border border-white/10 bg-[#141722] px-3 py-2 text-xs text-white outline-none sm:col-span-5"
+                          className="rounded-lg border border-neutral-300 bg-white px-3 py-2 text-xs text-black outline-none focus:border-black sm:col-span-5"
                         />
                         <input
                           type="url"
@@ -783,12 +1090,12 @@ export function SubjectSessionsClient({
                           onChange={(e) =>
                             updateResourceField(idx, 'url', e.target.value)
                           }
-                          className="rounded-lg border border-white/10 bg-[#141722] px-3 py-2 font-mono text-xs text-white outline-none sm:col-span-6"
+                          className="rounded-lg border border-neutral-300 bg-white px-3 py-2 font-mono text-xs text-black outline-none focus:border-black sm:col-span-6"
                         />
                         <button
                           type="button"
                           onClick={() => removeResourceField(idx)}
-                          className="flex items-center justify-center rounded-lg border border-white/10 bg-[#181C29] p-2 text-zinc-400 hover:text-red-300 sm:col-span-1"
+                          className="flex items-center justify-center rounded-lg border border-neutral-300 bg-white p-2 text-neutral-500 transition hover:border-red-300 hover:bg-red-50 hover:text-red-600 sm:col-span-1"
                           title="Quitar enlace"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
@@ -800,30 +1107,32 @@ export function SubjectSessionsClient({
               </div>
 
               {formError && (
-                <div className="flex items-start gap-2 rounded-xl border border-red-500/30 bg-red-500/10 p-3.5 text-sm text-red-200">
-                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-400" />
+                <div className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700">
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
                   <span>{formError}</span>
                 </div>
               )}
 
-              <div className="flex justify-end gap-3 pt-2">
+              <div className="flex items-center justify-end gap-2.5 border-t border-neutral-200 pt-4">
                 <button
                   type="button"
                   onClick={() => setModalOpen(false)}
                   disabled={saving}
-                  className="rounded-xl border border-white/10 bg-[#1A1E2B] px-4 py-2.5 text-sm font-medium text-zinc-300 transition hover:bg-white/10"
+                  className="rounded-xl border border-neutral-300 bg-white px-4 py-2 text-xs font-medium text-neutral-700 transition hover:bg-neutral-100 hover:text-black"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
                   disabled={saving}
-                  className="btn-accent inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold disabled:opacity-50"
+                  className="inline-flex items-center gap-2 rounded-xl bg-black px-5 py-2 text-xs font-semibold text-white transition hover:bg-neutral-800 disabled:opacity-50"
                 >
                   {saving ? (
                     <>
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                      Extrayendo PDF y guardando...
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      {googleSlidesUrl.trim()
+                        ? 'Sincronizando PDF y guardando...'
+                        : 'Guardando...'}
                     </>
                   ) : editingSession ? (
                     'Guardar cambios'

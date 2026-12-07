@@ -1,3 +1,4 @@
+import { cache } from 'react';
 import { cookies } from 'next/headers';
 import { NextResponse } from 'next/server';
 import {
@@ -44,22 +45,22 @@ export function clearSessionCookieOnResponse(response: NextResponse): void {
   });
 }
 
-export async function getVerifiedCookieClaims(): Promise<AuthJwtClaims | null> {
-  const cookieStore = await cookies();
-  const token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
-  return await verifySessionToken(token);
-}
+export const getVerifiedCookieClaims = cache(
+  async (): Promise<AuthJwtClaims | null> => {
+    const cookieStore = await cookies();
+    const token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
+    if (!token) return null;
+    return await verifySessionToken(token);
+  }
+);
 
 /**
- * Obtiene el usuario autenticado hidratando siempre sus datos actuales desde PostgreSQL
- * (por si el profesor actualizó grupo o nombre del estudiante).
+ * Hidrata los datos del usuario a partir de claims ya verificados (permite correr
+ * la consulta de usuario en paralelo con las demás consultas de la página).
  */
-export async function getCurrentSessionUser(): Promise<SessionUser | null> {
-  const claims = await getVerifiedCookieClaims();
-  if (!claims) {
-    return null;
-  }
-
+export async function hydrateSessionUserFromClaims(
+  claims: AuthJwtClaims
+): Promise<SessionUser | null> {
   try {
     const supabase = createServiceSupabaseClient();
     const { data, error } = await supabase
@@ -96,6 +97,20 @@ export async function getCurrentSessionUser(): Promise<SessionUser | null> {
     return null;
   }
 }
+
+/**
+ * Obtiene el usuario autenticado hidratando sus datos actuales desde PostgreSQL,
+ * memorizado por request con React `cache()` para evitar consultas duplicadas.
+ */
+export const getCurrentSessionUser = cache(
+  async (): Promise<SessionUser | null> => {
+    const claims = await getVerifiedCookieClaims();
+    if (!claims) {
+      return null;
+    }
+    return hydrateSessionUserFromClaims(claims);
+  }
+);
 
 export async function requireApiAuth(): Promise<
   | { ok: true; user: SessionUser }

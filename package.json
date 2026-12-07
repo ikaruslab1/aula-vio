@@ -12,6 +12,8 @@
     "postinstall": "node scripts/copy-pdf-worker.mjs"
   },
   "dependencies": {
+    "@hugeicons/core-free-icons": "^4.4.0",
+    "@hugeicons/react": "^1.1.10",
     "@supabase/supabase-js": "^2.49.4",
     "jose": "^6.0.10",
     "lucide-react": "^0.487.0",

@@ -7,7 +7,6 @@ import {
   AlertCircle,
   ArrowLeft,
   ArrowRight,
-  BarChart3,
   BookOpen,
   ImageIcon,
   Loader2,
@@ -17,10 +16,10 @@ import {
   Plus,
   Radio,
   Trash2,
-  Users,
   X,
 } from 'lucide-react';
 import { ShiroLogo } from '@/components/brand/ShiroLogo';
+import { DashboardBranchedNav } from '@/components/navigation/DashboardBranchedNav';
 import {
   DEFAULT_SEMESTER,
   SEMESTER_OPTIONS,
@@ -122,7 +121,6 @@ export function SubjectsBoardClient({
     try {
       await fetch('/api/auth/logout', { method: 'POST' });
       router.push('/');
-      router.refresh();
     } catch {
       window.location.href = '/api/auth/logout';
     }
@@ -275,27 +273,28 @@ export function SubjectsBoardClient({
         <div
           aria-hidden="true"
           style={{ isolation: 'isolate' }}
-          className={`pointer-events-none absolute inset-0 overflow-hidden transition-opacity duration-500 ease-out ${
+          className={`pointer-events-none absolute inset-0 overflow-hidden bg-neutral-900 transition-opacity duration-500 ease-out ${
             isTodayClass ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
           }`}
         >
           {hasBgImage ? (
             <>
-              <div className="absolute inset-0 bg-neutral-950" />
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={subj.background_image_url ?? undefined}
                 alt=""
-                loading="lazy"
-                className="h-full w-full object-cover object-center transition-transform duration-700 ease-out group-hover:scale-105"
+                loading={isTodayClass ? 'eager' : 'lazy'}
+                decoding="async"
+                referrerPolicy="no-referrer"
+                className="absolute inset-0 h-full w-full object-cover object-center transition-transform duration-700 ease-out group-hover:scale-105"
               />
               {/* Capa de color uniforme con modo de fusión que tiñe la imagen */}
               <div
-                className="absolute inset-0 opacity-85 mix-blend-multiply"
+                className="absolute inset-0 opacity-80 mix-blend-multiply"
                 style={{ backgroundColor: 'var(--subject-accent)' }}
               />
               {/* Refuerzo suave de contraste para legibilidad de texto blanco */}
-              <div className="absolute inset-0 bg-gradient-to-t from-black/65 via-black/25 to-black/35" />
+              <div className="absolute inset-0 bg-gradient-to-t from-black/45 via-black/15 to-black/25" />
             </>
           ) : (
             <>
@@ -303,7 +302,7 @@ export function SubjectsBoardClient({
                 className="absolute inset-0"
                 style={{ backgroundColor: 'var(--subject-accent)' }}
               />
-              <div className="absolute inset-0 bg-gradient-to-t from-black/50 via-black/15 to-black/20" />
+              <div className="absolute inset-0 bg-gradient-to-t from-black/40 via-black/10 to-black/15" />
             </>
           )}
         </div>
@@ -384,18 +383,22 @@ export function SubjectsBoardClient({
         <div className="relative z-20 my-auto py-8 pointer-events-none">
           {/* ÚNICO elemento con el color configurado en estado por defecto */}
           <div
-            className={`flex items-start gap-2 transition-colors duration-300 ${
+            className={`flex items-start gap-1.5 transition-colors duration-300 ${
               isTodayClass
                 ? 'text-white'
                 : 'text-[var(--subject-accent)] group-hover:text-white'
             }`}
           >
             <span className="text-6xl font-bold leading-none tracking-tighter xl:text-7xl">
-              {semesterMeta.numberLabel}
+              {semesterMeta.value}
             </span>
-            <span className="mt-1 flex flex-col text-[10px] font-bold uppercase leading-tight tracking-[0.18em]">
-              <span>SEM</span>
-              <span className="opacity-85">{semesterMeta.shortLabel}</span>
+            <span className="flex flex-col leading-none">
+              <span className="text-2xl font-bold leading-none xl:text-3xl">
+                °
+              </span>
+              <span className="mt-1 text-[11px] font-bold uppercase tracking-[0.14em]">
+                Semestre
+              </span>
             </span>
           </div>
 
@@ -497,34 +500,11 @@ export function SubjectsBoardClient({
             </Link>
           </div>
 
-          <nav aria-label="Navegación principal" className="flex flex-wrap gap-x-5 gap-y-2 lg:flex-col lg:gap-y-1.5">
-            <Link
-              href="/materias"
-              className="inline-flex items-center gap-2 text-xs font-semibold text-black transition hover:opacity-70"
-            >
-              <BookOpen className="h-3.5 w-3.5" />
-              <span>Materias</span>
-            </Link>
-
-            {isProfessor && (
-              <>
-                <Link
-                  href="/profesor/estudiantes"
-                  className="inline-flex items-center gap-2 text-xs font-medium text-neutral-500 transition hover:text-black"
-                >
-                  <Users className="h-3.5 w-3.5" />
-                  <span>Gestión de estudiantes</span>
-                </Link>
-                <Link
-                  href="/profesor/reportes"
-                  className="inline-flex items-center gap-2 text-xs font-medium text-neutral-500 transition hover:text-black"
-                >
-                  <BarChart3 className="h-3.5 w-3.5" />
-                  <span>Historial y calificaciones</span>
-                </Link>
-              </>
-            )}
-          </nav>
+          <DashboardBranchedNav
+            subjects={sortedSubjects}
+            activePath="/materias"
+            isProfessor={isProfessor}
+          />
         </div>
 
         {/* Parte central: Encabezado Materias y Cursos + Perfil del usuario */}
@@ -825,7 +805,7 @@ export function SubjectsBoardClient({
                     className="font-bold text-sm"
                     style={{ color: 'var(--subject-accent)' }}
                   >
-                    {getSemesterMeta(semester).numberLabel} · {getSemesterMeta(semester).shortLabel}
+                    {getSemesterMeta(semester).value}° Semestre
                   </span>
                 </div>
 

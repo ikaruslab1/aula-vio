@@ -50,6 +50,7 @@ export interface SessionRow {
   session_date: string; // YYYY-MM-DD
   start_time: string; // HH:mm:ss or HH:mm
   end_time: string; // HH:mm:ss or HH:mm
+  background_image_url: string | null;
   google_slides_url: string | null;
   pdf_storage_path: string | null;
   pdf_public_url: string | null;
@@ -174,11 +175,11 @@ export interface HandRaiseWithStudent extends HandRaiseRow {
 // ============================================================================
 export interface PresenceParticipant {
   userId: string;
-  accountNumber: string;
-  fullName: string;
-  groupCode: string;
   role: UserRole;
-  joinedAt: string;
+  accountNumber?: string;
+  fullName?: string;
+  groupCode?: string;
+  joinedAt?: string;
 }
 
 export interface SessionStateBroadcastPayload {

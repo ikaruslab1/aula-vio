@@ -1,21 +1,24 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { RealtimeChannel } from '@supabase/supabase-js';
 import type { LiveSessionSnapshot } from '@/lib/session-live';
-import { getBrowserSupabaseClient } from '@/lib/supabase/client';
 import {
-  formatFullName,
-  type ChatBroadcastPayload,
-  type HandRaiseBroadcastPayload,
-  type HandRaiseWithStudent,
-  type PresenceParticipant,
-  type QuizPublic,
-  type QuizResultsDashboardData,
-  type QuizSubmissionBroadcastPayload,
-  type SessionMessageWithAuthor,
-  type SessionRow,
-  type SessionStateBroadcastPayload,
-  type SessionUser,
+  getBrowserSupabaseClient,
+  releaseRealtimeChannels,
+} from '@/lib/supabase/client';
+import type {
+  ChatBroadcastPayload,
+  HandRaiseBroadcastPayload,
+  HandRaiseWithStudent,
+  PresenceParticipant,
+  QuizPublic,
+  QuizResultsDashboardData,
+  QuizSubmissionBroadcastPayload,
+  SessionMessageWithAuthor,
+  SessionRow,
+  SessionStateBroadcastPayload,
+  SessionUser,
 } from '@/types/database';
 
 interface UseSessionRealtimeOptions {
@@ -25,6 +28,8 @@ interface UseSessionRealtimeOptions {
   onHandRaisedAlert?: (handRaise: HandRaiseWithStudent) => void;
   onIncomingChatMessage?: (message: SessionMessageWithAuthor) => void;
 }
+
+const STUDENT_HIDDEN_DISCONNECT_MS = 60_000;
 
 export function useSessionRealtime({
   initialSnapshot,
@@ -68,7 +73,7 @@ export function useSessionRealtime({
   // Reloj reactivo durante countdown / active
   const [nowTickMs, setNowTickMs] = useState<number>(() => Date.now());
 
-  // Estado Presence: participantes conectados
+  // Estado Presence: participantes conectados (solo procesado por vistas docentes)
   const [connectedStudents, setConnectedStudents] = useState<
     PresenceParticipant[]
   >([]);
@@ -83,7 +88,24 @@ export function useSessionRealtime({
   const lastActiveQuizIdRef = useRef<string | null>(
     initialSnapshot.session.active_quiz_id
   );
+  const lastFetchedResultsQuizIdRef = useRef<string | null>(
+    initialSnapshot.active_results_dashboard?.quiz.id ?? null
+  );
+  const lastVisibilityRefreshRef = useRef<number>(Date.now());
+  const realtimeConnectedRef = useRef<boolean>(false);
   const reconcileLockRef = useRef<string | null>(null);
+  const isActiveQuizPhaseRef = useRef<boolean>(false);
+  isActiveQuizPhaseRef.current =
+    session.quiz_phase === 'countdown' || session.quiz_phase === 'active';
+
+  // Retraso aleatorio estable por alumno para evitar estampida de llamadas a /reconcile
+  const studentReconcileJitterRef = useRef<number>(
+    1800 + Math.floor(Math.random() * 2400)
+  );
+
+  // En modo repaso definitivo (`has_ended && !is_live`), un estudiante no necesita abrir WebSocket
+  const shouldConnectRealtime =
+    user.role === 'professor' || !(session.has_ended && !session.is_live);
 
   const updateClockFromServerIso = useCallback((serverNowIso?: string) => {
     if (!serverNowIso) return;
@@ -94,7 +116,7 @@ export function useSessionRealtime({
   }, []);
 
   /**
-   * Hidrata el estado real completo desde PostgreSQL (recarga, reconexión o cambio de fase a results).
+   * Hidrata el estado real completo desde PostgreSQL (reconexión o cambio estructural).
    */
   const refreshSnapshot = useCallback(async () => {
     try {
@@ -117,6 +139,8 @@ export function useSessionRealtime({
       setHandRaises(snap.hand_raises);
       setParticipatedQuizIds(snap.participated_quiz_ids);
       lastActiveQuizIdRef.current = snap.session.active_quiz_id;
+      lastFetchedResultsQuizIdRef.current =
+        snap.active_results_dashboard?.quiz.id ?? null;
     } catch {
       // Silenciar fallo transitorio de red
     }
@@ -144,251 +168,296 @@ export function useSessionRealtime({
     [initialSnapshot.session.id]
   );
 
-  // Cuando la sesión entra en `results`, cargar inmediatamente el dashboard post-quiz
+  // Cuando la sesión entra en `results`, cargar el dashboard post-quiz solo si no viene ya hidratado
   useEffect(() => {
     if (session.quiz_phase === 'results' && session.active_quiz_id) {
+      if (lastFetchedResultsQuizIdRef.current === session.active_quiz_id) {
+        return;
+      }
+      lastFetchedResultsQuizIdRef.current = session.active_quiz_id;
       void fetchActiveResults(session.active_quiz_id);
     } else if (session.quiz_phase === 'idle' || !session.active_quiz_id) {
+      lastFetchedResultsQuizIdRef.current = null;
       setActiveResultsDashboard(null);
     }
   }, [session.quiz_phase, session.active_quiz_id, fetchActiveResults]);
 
-  // Suscripción unificada a Supabase Realtime (`session:{sessionId}`)
+  // Suscripción optimizada 100% Broadcast + Presence mínimo (sin postgres_changes ni WAL/RLS)
+  const userId = user.id;
+  const isProfessorRole = user.role === 'professor';
+
   useEffect(() => {
-    const sessionId = initialSnapshot.session.id;
-    let hadDisconnected = false;
-    let channel: ReturnType<
-      ReturnType<typeof getBrowserSupabaseClient>['channel']
-    > | null = null;
-
-    try {
-      const supabase = getBrowserSupabaseClient();
-      channel = supabase.channel(`session:${sessionId}`, {
-        config: {
-          presence: {
-            key: `${user.id}:${Math.random().toString(36).slice(2, 7)}`,
-            enabled: true,
-          },
-          broadcast: {
-            self: false,
-          },
-        },
-      });
-
-      const syncPresenceState = () => {
-        if (!channel) return;
-        const rawState = channel.presenceState<PresenceParticipant>();
-        const uniqueStudents = new Map<string, PresenceParticipant>();
-
-        for (const entries of Object.values(rawState)) {
-          for (const entry of entries) {
-            if (entry && entry.role === 'student' && entry.userId) {
-              if (!uniqueStudents.has(entry.userId)) {
-                uniqueStudents.set(entry.userId, entry);
-              }
-            }
-          }
-        }
-
-        setConnectedStudents(Array.from(uniqueStudents.values()));
-      };
-
-      channel
-        .on('presence', { event: 'sync' }, syncPresenceState)
-        .on('presence', { event: 'join' }, syncPresenceState)
-        .on('presence', { event: 'leave' }, syncPresenceState)
-        // Broadcast de estado principal de la sesión (baja latencia)
-        .on('broadcast', { event: 'session_state' }, ({ payload }) => {
-          const data = payload as SessionStateBroadcastPayload & {
-            active_quiz_public?: QuizPublic | null;
-          };
-          updateClockFromServerIso(data.server_now);
-
-          const isNewQuizTriggered =
-            data.active_quiz_id &&
-            data.active_quiz_id !== lastActiveQuizIdRef.current;
-
-          if (isNewQuizTriggered) {
-            lastActiveQuizIdRef.current = data.active_quiz_id;
-            setHasSubmittedActiveQuiz(false);
-            setSubmittedCount(0);
-            setActiveResultsDashboard(null);
-            if (data.active_quiz_public) {
-              setActiveQuizPublic(data.active_quiz_public);
-            } else {
-              void refreshSnapshot();
-            }
-          } else if (!data.active_quiz_id) {
-            lastActiveQuizIdRef.current = null;
-            setActiveQuizPublic(null);
-            setActiveResultsDashboard(null);
-          }
-
-          setSession((prev) => ({
-            ...prev,
-            is_live: data.is_live,
-            has_ended: data.has_ended,
-            current_slide_index: data.current_slide_index,
-            active_quiz_id: data.active_quiz_id,
-            quiz_phase: data.quiz_phase,
-            quiz_started_at: data.quiz_started_at,
-            quiz_ends_at: data.quiz_ends_at,
-          }));
-
-          if (data.active_quiz_id) {
-            setQuizzesMeta((prev) =>
-              prev.map((q) =>
-                q.id === data.active_quiz_id ? { ...q, was_triggered: true } : q
-              )
-            );
-          }
-        })
-        // Broadcast de conteo de envíos en vivo
-        .on('broadcast', { event: 'quiz_submission_count' }, ({ payload }) => {
-          const data = payload as QuizSubmissionBroadcastPayload;
-          updateClockFromServerIso(data.server_now);
-          setSubmittedCount(data.submitted_count);
-        })
-        // Broadcast de chat en vivo
-        .on('broadcast', { event: 'chat_event' }, ({ payload }) => {
-          const data = payload as ChatBroadcastPayload;
-          updateClockFromServerIso(data.server_now);
-
-          if (data.action === 'created') {
-            setMessages((prev) => {
-              if (prev.some((m) => m.id === data.message.id)) return prev;
-              return [...prev, data.message];
-            });
-            onChatRef.current?.(data.message);
-          } else if (data.action === 'deleted') {
-            setMessages((prev) =>
-              prev.filter((m) => m.id !== data.message.id)
-            );
-          }
-        })
-        // Broadcast de manos levantadas (FIFO)
-        .on('broadcast', { event: 'hand_event' }, ({ payload }) => {
-          const data = payload as HandRaiseBroadcastPayload;
-          updateClockFromServerIso(data.server_now);
-
-          if (data.action === 'raised') {
-            setHandRaises((prev) => {
-              if (prev.some((h) => h.id === data.hand_raise.id)) return prev;
-              const next = [...prev, data.hand_raise];
-              return next.sort((a, b) =>
-                a.raised_at.localeCompare(b.raised_at)
-              );
-            });
-            onHandRaisedRef.current?.(data.hand_raise);
-          } else {
-            setHandRaises((prev) =>
-              prev.filter((h) => h.id !== data.hand_raise.id)
-            );
-          }
-        })
-        .on('broadcast', { event: 'pdf_resynced' }, () => {
-          void refreshSnapshot();
-        })
-        .on('broadcast', { event: 'quizzes_changed' }, () => {
-          void refreshSnapshot();
-        })
-        // Postgres Changes como respaldo autoritativo persistente
-        .on(
-          'postgres_changes',
-          {
-            event: 'UPDATE',
-            schema: 'public',
-            table: 'sessions',
-            filter: `id=eq.${sessionId}`,
-          },
-          (payload) => {
-            const nextRow = payload.new as SessionRow;
-            const changedQuiz =
-              nextRow.active_quiz_id &&
-              nextRow.active_quiz_id !== lastActiveQuizIdRef.current;
-
-            setSession(nextRow);
-            if (changedQuiz) {
-              lastActiveQuizIdRef.current = nextRow.active_quiz_id;
-              void refreshSnapshot();
-            }
-          }
-        )
-        .on(
-          'postgres_changes',
-          {
-            event: '*',
-            schema: 'public',
-            table: 'hand_raises',
-            filter: `session_id=eq.${sessionId}`,
-          },
-          (payload) => {
-            if (payload.eventType === 'UPDATE') {
-              const updated = payload.new as { id: string; status: string };
-              if (updated.status !== 'raised') {
-                setHandRaises((prev) =>
-                  prev.filter((h) => h.id !== updated.id)
-                );
-              }
-            } else if (payload.eventType === 'INSERT') {
-              // Si no llegó por broadcast aún, hidratar nombres completos desde servidor
-              void refreshSnapshot();
-            }
-          }
-        )
-        .on(
-          'postgres_changes',
-          {
-            event: 'UPDATE',
-            schema: 'public',
-            table: 'session_messages',
-            filter: `session_id=eq.${sessionId}`,
-          },
-          (payload) => {
-            const updated = payload.new as { id: string; is_deleted: boolean };
-            if (updated.is_deleted) {
-              setMessages((prev) => prev.filter((m) => m.id !== updated.id));
-            }
-          }
-        )
-        .subscribe(async (status) => {
-          if (status === 'SUBSCRIBED') {
-            setRealtimeConnected(true);
-
-            // Registrar presencia activa si es alumno real (o docente como rol 'professor')
-            if (channel) {
-              await channel.track({
-                userId: user.id,
-                accountNumber: user.account_number,
-                fullName: formatFullName(user),
-                groupCode: user.group_code,
-                role: trackAsStudentPresence ? 'student' : 'professor',
-                joinedAt: new Date().toISOString(),
-              } satisfies PresenceParticipant);
-            }
-
-            if (hadDisconnected) {
-              hadDisconnected = false;
-              void refreshSnapshot();
-            }
-          } else if (
-            status === 'CHANNEL_ERROR' ||
-            status === 'TIMED_OUT' ||
-            status === 'CLOSED'
-          ) {
-            hadDisconnected = true;
-            setRealtimeConnected(false);
-          }
-        });
-    } catch {
+    if (!shouldConnectRealtime) {
+      realtimeConnectedRef.current = false;
       setRealtimeConnected(false);
+      return;
     }
 
+    const sessionId = initialSnapshot.session.id;
+    let disposed = false;
+    let hadDisconnected = false;
+    let hibernated = false;
+    let hideTimer: number | null = null;
+    let presenceRaf: number | null = null;
+    let mainChannel: RealtimeChannel | null = null;
+    let staffChannel: RealtimeChannel | null = null;
+
+    const teardownChannels = async () => {
+      if (presenceRaf !== null) {
+        cancelAnimationFrame(presenceRaf);
+        presenceRaf = null;
+      }
+      const toRelease = [mainChannel, staffChannel];
+      mainChannel = null;
+      staffChannel = null;
+      realtimeConnectedRef.current = false;
+      setRealtimeConnected(false);
+      await releaseRealtimeChannels(toRelease);
+    };
+
+    const connectChannels = () => {
+      if (disposed || mainChannel) return;
+
+      try {
+        const supabase = getBrowserSupabaseClient();
+        const needsPresenceRead = isProfessorRole && !trackAsStudentPresence;
+
+        const channel = supabase.channel(`session:${sessionId}`, {
+          config: {
+            presence: {
+              // Clave determinista por usuario para deduplicar múltiples pestañas automáticamente
+              key: userId,
+            },
+            broadcast: {
+              self: false,
+            },
+          },
+        });
+        mainChannel = channel;
+
+        if (needsPresenceRead) {
+          const schedulePresenceSync = () => {
+            if (presenceRaf !== null || disposed) return;
+            presenceRaf = requestAnimationFrame(() => {
+              presenceRaf = null;
+              if (!mainChannel || disposed) return;
+              const rawState = mainChannel.presenceState<PresenceParticipant>();
+              const uniqueStudents = new Map<string, PresenceParticipant>();
+
+              for (const entries of Object.values(rawState)) {
+                for (const entry of entries) {
+                  if (entry && entry.role === 'student' && entry.userId) {
+                    if (!uniqueStudents.has(entry.userId)) {
+                      uniqueStudents.set(entry.userId, entry);
+                    }
+                  }
+                }
+              }
+
+              setConnectedStudents(Array.from(uniqueStudents.values()));
+            });
+          };
+
+          channel
+            .on('presence', { event: 'sync' }, schedulePresenceSync)
+            .on('presence', { event: 'join' }, schedulePresenceSync)
+            .on('presence', { event: 'leave' }, schedulePresenceSync);
+        }
+
+        channel
+          // Broadcast de estado principal de la sesión (baja latencia, 0 carga SQL/WAL)
+          .on('broadcast', { event: 'session_state' }, ({ payload }) => {
+            const data = payload as SessionStateBroadcastPayload & {
+              active_quiz_public?: QuizPublic | null;
+            };
+            updateClockFromServerIso(data.server_now);
+
+            const isNewQuizTriggered =
+              data.active_quiz_id &&
+              data.active_quiz_id !== lastActiveQuizIdRef.current;
+
+            if (isNewQuizTriggered) {
+              lastActiveQuizIdRef.current = data.active_quiz_id;
+              setHasSubmittedActiveQuiz(false);
+              setSubmittedCount(0);
+              setActiveResultsDashboard(null);
+              if (data.active_quiz_public) {
+                setActiveQuizPublic(data.active_quiz_public);
+              } else {
+                void refreshSnapshot();
+              }
+            } else if (!data.active_quiz_id) {
+              lastActiveQuizIdRef.current = null;
+              setActiveQuizPublic(null);
+              setActiveResultsDashboard(null);
+            }
+
+            setSession((prev) => ({
+              ...prev,
+              is_live: data.is_live,
+              has_ended: data.has_ended,
+              current_slide_index: data.current_slide_index,
+              active_quiz_id: data.active_quiz_id,
+              quiz_phase: data.quiz_phase,
+              quiz_started_at: data.quiz_started_at,
+              quiz_ends_at: data.quiz_ends_at,
+            }));
+
+            if (data.active_quiz_id) {
+              setQuizzesMeta((prev) =>
+                prev.map((q) =>
+                  q.id === data.active_quiz_id
+                    ? { ...q, was_triggered: true }
+                    : q
+                )
+              );
+            }
+          })
+          // Broadcast de chat en vivo
+          .on('broadcast', { event: 'chat_event' }, ({ payload }) => {
+            const data = payload as ChatBroadcastPayload;
+            updateClockFromServerIso(data.server_now);
+
+            if (data.action === 'created') {
+              setMessages((prev) => {
+                if (prev.some((m) => m.id === data.message.id)) return prev;
+                return [...prev, data.message];
+              });
+              onChatRef.current?.(data.message);
+            } else if (data.action === 'deleted') {
+              setMessages((prev) =>
+                prev.filter((m) => m.id !== data.message.id)
+              );
+            }
+          })
+          // Broadcast de manos levantadas (FIFO)
+          .on('broadcast', { event: 'hand_event' }, ({ payload }) => {
+            const data = payload as HandRaiseBroadcastPayload;
+            updateClockFromServerIso(data.server_now);
+
+            if (data.action === 'raised') {
+              setHandRaises((prev) => {
+                if (prev.some((h) => h.id === data.hand_raise.id)) return prev;
+                const next = [...prev, data.hand_raise];
+                return next.sort((a, b) =>
+                  a.raised_at.localeCompare(b.raised_at)
+                );
+              });
+              onHandRaisedRef.current?.(data.hand_raise);
+            } else {
+              setHandRaises((prev) =>
+                prev.filter((h) => h.id !== data.hand_raise.id)
+              );
+            }
+          })
+          .on('broadcast', { event: 'pdf_resynced' }, () => {
+            void refreshSnapshot();
+          })
+          .on('broadcast', { event: 'quizzes_changed' }, () => {
+            void refreshSnapshot();
+          })
+          .subscribe(async (status) => {
+            if (disposed) return;
+
+            if (status === 'SUBSCRIBED') {
+              realtimeConnectedRef.current = true;
+              setRealtimeConnected(true);
+
+              // Solo los estudiantes reales publican presencia (con payload mínimo de 2 campos)
+              if (trackAsStudentPresence && mainChannel) {
+                await mainChannel.track({
+                  userId,
+                  role: 'student',
+                } satisfies PresenceParticipant);
+              }
+
+              if (hadDisconnected) {
+                hadDisconnected = false;
+                void refreshSnapshot();
+              }
+            } else if (
+              status === 'CHANNEL_ERROR' ||
+              status === 'TIMED_OUT' ||
+              status === 'CLOSED'
+            ) {
+              hadDisconnected = true;
+              realtimeConnectedRef.current = false;
+              setRealtimeConnected(false);
+            }
+          });
+
+        // Canal docente dedicado (multiplexado en el mismo WebSocket): evita enviar conteos O(N²) a alumnos
+        if (isProfessorRole) {
+          staffChannel = supabase
+            .channel(`session:${sessionId}:staff`, {
+              config: { broadcast: { self: false } },
+            })
+            .on(
+              'broadcast',
+              { event: 'quiz_submission_count' },
+              ({ payload }) => {
+                const data = payload as QuizSubmissionBroadcastPayload;
+                updateClockFromServerIso(data.server_now);
+                setSubmittedCount(data.submitted_count);
+              }
+            )
+            .subscribe();
+        }
+      } catch {
+        realtimeConnectedRef.current = false;
+        setRealtimeConnected(false);
+      }
+    };
+
+    connectChannels();
+
     const handleOnline = () => {
+      lastVisibilityRefreshRef.current = Date.now();
+      if (hibernated) {
+        hibernated = false;
+        connectChannels();
+      }
       void refreshSnapshot();
     };
+
     const handleVisibilityChange = () => {
-      if (document.visibilityState === 'visible') {
+      if (document.visibilityState === 'hidden') {
+        // Hibernar WebSocket de estudiantes si dejan la pestaña inactiva > 60s fuera de un quiz activo
+        if (trackAsStudentPresence && hideTimer === null) {
+          hideTimer = window.setTimeout(() => {
+            hideTimer = null;
+            if (
+              document.visibilityState === 'hidden' &&
+              !isActiveQuizPhaseRef.current
+            ) {
+              hibernated = true;
+              void teardownChannels();
+            }
+          }, STUDENT_HIDDEN_DISCONNECT_MS);
+        }
+        return;
+      }
+
+      // Al volver a la pestaña visible
+      if (hideTimer !== null) {
+        window.clearTimeout(hideTimer);
+        hideTimer = null;
+      }
+
+      if (hibernated) {
+        hibernated = false;
+        lastVisibilityRefreshRef.current = Date.now();
+        connectChannels();
+        void refreshSnapshot();
+        return;
+      }
+
+      const now = Date.now();
+      if (
+        !realtimeConnectedRef.current ||
+        now - lastVisibilityRefreshRef.current > 20_000
+      ) {
+        lastVisibilityRefreshRef.current = now;
         void refreshSnapshot();
       }
     };
@@ -397,22 +466,25 @@ export function useSessionRealtime({
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
     return () => {
+      disposed = true;
+      if (hideTimer !== null) {
+        window.clearTimeout(hideTimer);
+      }
       window.removeEventListener('online', handleOnline);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
-      if (channel) {
-        const supabase = getBrowserSupabaseClient();
-        void supabase.removeChannel(channel);
-      }
+      void teardownChannels();
     };
   }, [
     initialSnapshot.session.id,
+    isProfessorRole,
     refreshSnapshot,
+    shouldConnectRealtime,
     trackAsStudentPresence,
     updateClockFromServerIso,
-    user,
+    userId,
   ]);
 
-  // Reloj de alta frecuencia (200ms) activo únicamente durante countdown o active
+  // Reloj de alta frecuencia (250ms) activo únicamente durante countdown o active
   useEffect(() => {
     if (
       session.quiz_phase !== 'countdown' &&
@@ -424,7 +496,7 @@ export function useSessionRealtime({
     setNowTickMs(Date.now());
     const interval = window.setInterval(() => {
       setNowTickMs(Date.now());
-    }, 200);
+    }, 250);
 
     return () => window.clearInterval(interval);
   }, [session.quiz_phase, session.active_quiz_id]);
@@ -490,7 +562,7 @@ export function useSessionRealtime({
     syncedNowMs,
   ]);
 
-  // Reconciliación automática cuando expira el reloj o cuando todos los alumnos conectados entregaron
+  // Reconciliación automática: profesor inmediato (+150ms); alumnos con respaldo diferido y jitter
   useEffect(() => {
     const activeQuizId = session.active_quiz_id;
     if (!activeQuizId) {
@@ -502,20 +574,23 @@ export function useSessionRealtime({
       ? Date.parse(session.quiz_started_at)
       : null;
     const endsMs = session.quiz_ends_at ? Date.parse(session.quiz_ends_at) : null;
+    const reconcileDelayMs = isProfessorRole
+      ? 150
+      : studentReconcileJitterRef.current;
 
     const shouldFlipCountdownToActive =
       session.quiz_phase === 'countdown' &&
       startedMs !== null &&
-      syncedNowMs >= startedMs + 150 &&
+      syncedNowMs >= startedMs + reconcileDelayMs &&
       (endsMs === null || syncedNowMs < endsMs);
 
     const shouldFlipToResultsByTime =
       (session.quiz_phase === 'countdown' || session.quiz_phase === 'active') &&
       endsMs !== null &&
-      syncedNowMs >= endsMs + 150;
+      syncedNowMs >= endsMs + reconcileDelayMs;
 
     const shouldFlipToResultsByAllSubmitted =
-      user.role === 'professor' &&
+      isProfessorRole &&
       (session.quiz_phase === 'countdown' || session.quiz_phase === 'active') &&
       connectedStudents.length > 0 &&
       submittedCount >= connectedStudents.length;
@@ -569,7 +644,7 @@ export function useSessionRealtime({
     session.quiz_started_at,
     session.quiz_ends_at,
     syncedNowMs,
-    user.role,
+    isProfessorRole,
     connectedStudents.length,
     submittedCount,
     updateClockFromServerIso,

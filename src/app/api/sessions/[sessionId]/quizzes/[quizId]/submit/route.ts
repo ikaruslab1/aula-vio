@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { requireApiAuth } from '@/lib/auth';
 import { fetchSingleQuizFull } from '@/lib/quiz-queries';
 import {
-  broadcastToSessionChannel,
+  broadcastToSessionStaffChannel,
   createServiceSupabaseClient,
 } from '@/lib/supabase/server';
 import type { QuizSubmissionRow, SessionRow } from '@/types/database';
@@ -188,7 +188,7 @@ export async function POST(request: Request, context: RouteContext) {
     const submittedCount = count ?? 1;
     const serverNowIso = new Date().toISOString();
 
-    await broadcastToSessionChannel(sessionId, 'quiz_submission_count', {
+    await broadcastToSessionStaffChannel(sessionId, 'quiz_submission_count', {
       session_id: sessionId,
       quiz_id: quizId,
       submitted_count: submittedCount,
