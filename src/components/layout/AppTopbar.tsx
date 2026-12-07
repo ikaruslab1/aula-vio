@@ -11,6 +11,7 @@ import {
   Users,
 } from 'lucide-react';
 import { ShiroLogo } from '@/components/brand/ShiroLogo';
+import { useAuthTransition } from '@/components/transitions/AuthTransitionProvider';
 import { formatFullName, type SessionUser } from '@/types/database';
 
 interface AppTopbarProps {
@@ -19,6 +20,7 @@ interface AppTopbarProps {
 
 export function AppTopbar({ user }: AppTopbarProps) {
   const pathname = usePathname();
+  const { navigateWithTransition } = useAuthTransition();
   const [loggingOut, setLoggingOut] = useState(false);
 
   const isProfessor = user.role === 'professor';
@@ -27,7 +29,7 @@ export function AppTopbar({ user }: AppTopbarProps) {
     setLoggingOut(true);
     try {
       await fetch('/api/auth/logout', { method: 'POST' });
-      window.location.assign('/');
+      navigateWithTransition('/');
     } catch {
       window.location.href = '/api/auth/logout';
     }

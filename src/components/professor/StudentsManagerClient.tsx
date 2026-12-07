@@ -19,6 +19,7 @@ import {
   DashboardBranchedNav,
   type NavSubjectSummary,
 } from '@/components/navigation/DashboardBranchedNav';
+import { useAuthTransition } from '@/components/transitions/AuthTransitionProvider';
 import { formatTimestampDateTimeMx } from '@/lib/timezone';
 import {
   formatFullName,
@@ -37,6 +38,7 @@ export function StudentsManagerClient({
   allSubjects,
   initialStudents,
 }: StudentsManagerClientProps) {
+  const { navigateWithTransition } = useAuthTransition();
   const [students, setStudents] = useState<UserRow[]>(initialStudents);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedGroup, setSelectedGroup] = useState<string>('ALL');
@@ -84,7 +86,7 @@ export function StudentsManagerClient({
     setLoggingOut(true);
     try {
       await fetch('/api/auth/logout', { method: 'POST' });
-      window.location.assign('/');
+      navigateWithTransition('/');
     } catch {
       window.location.href = '/api/auth/logout';
     }

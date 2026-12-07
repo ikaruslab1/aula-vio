@@ -3,6 +3,7 @@
 import { useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import { BarChart3, Layers, Users } from 'lucide-react';
+import { useAuthTransition } from '@/components/transitions/AuthTransitionProvider';
 import BranchedMenu, {
   type BranchedMenuItem,
 } from '@/components/ui/BranchedMenu';
@@ -26,6 +27,7 @@ export function DashboardBranchedNav({
   isProfessor,
 }: DashboardBranchedNavProps) {
   const router = useRouter();
+  const { navigateWithTransition } = useAuthTransition();
 
   const items = useMemo<BranchedMenuItem[]>(() => {
     const subjectChildren = subjects.map((subj) => ({
@@ -70,7 +72,7 @@ export function DashboardBranchedNav({
       defaultActive={activePath}
       onSelect={(value) => {
         if (value && value !== activePath) {
-          router.push(value);
+          navigateWithTransition(value);
         }
       }}
       onHover={(value) => {

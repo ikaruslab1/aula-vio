@@ -33,6 +33,7 @@ import {
   DashboardBranchedNav,
   type NavSubjectSummary,
 } from '@/components/navigation/DashboardBranchedNav';
+import { useAuthTransition } from '@/components/transitions/AuthTransitionProvider';
 import TiltedCard, { TiltedCardLayer } from '@/components/ui/TiltedCard';
 import { getSemesterMeta } from '@/lib/subjects';
 import { getSubjectAccentStyle } from '@/lib/theme';
@@ -75,6 +76,7 @@ export function SubjectSessionsClient({
   initialSessions,
 }: SubjectSessionsClientProps) {
   const router = useRouter();
+  const { navigateWithTransition } = useAuthTransition();
   const isProfessor = user.role === 'professor';
   const [sessions, setSessions] = useState<SessionCardItem[]>(initialSessions);
   const [loggingOut, setLoggingOut] = useState(false);
@@ -208,7 +210,7 @@ export function SubjectSessionsClient({
     setLoggingOut(true);
     try {
       await fetch('/api/auth/logout', { method: 'POST' });
-      window.location.assign('/');
+      navigateWithTransition('/');
     } catch {
       window.location.href = '/api/auth/logout';
     }
@@ -734,7 +736,7 @@ export function SubjectSessionsClient({
                     flipOnClick={isProfessor}
                     onClick={
                       !isProfessor
-                        ? () => router.push(`/sesiones/${sess.id}`)
+                        ? () => navigateWithTransition(`/sesiones/${sess.id}`)
                         : undefined
                     }
                   >

@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from 'next';
 import { Inter, JetBrains_Mono } from 'next/font/google';
+import { AuthTransitionProvider } from '@/components/transitions/AuthTransitionProvider';
 import './globals.css';
 
 const inter = Inter({
@@ -37,7 +38,7 @@ export default function RootLayout({
       className={`${inter.variable} ${jetbrainsMono.variable} dark`}
     >
       <body className="min-h-screen bg-[#090A0F] font-sans text-[#F3F4F8] selection:bg-blue-500/30 selection:text-white">
-        {children}
+        <AuthTransitionProvider>{children}</AuthTransitionProvider>
       </body>
     </html>
   );

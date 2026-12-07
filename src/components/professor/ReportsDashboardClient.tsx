@@ -17,6 +17,7 @@ import {
   DashboardBranchedNav,
   type NavSubjectSummary,
 } from '@/components/navigation/DashboardBranchedNav';
+import { useAuthTransition } from '@/components/transitions/AuthTransitionProvider';
 import { formatElapsedMs } from '@/lib/timezone';
 import {
   formatFullName,
@@ -54,6 +55,7 @@ export function ReportsDashboardClient({
   students,
   initialRows,
 }: ReportsDashboardClientProps) {
+  const { navigateWithTransition } = useAuthTransition();
   const [rows, setRows] = useState<StudentReportRow[]>(initialRows);
   const [subjectId, setSubjectId] = useState<string>('ALL');
   const [sessionId, setSessionId] = useState<string>('ALL');
@@ -181,7 +183,7 @@ export function ReportsDashboardClient({
     setLoggingOut(true);
     try {
       await fetch('/api/auth/logout', { method: 'POST' });
-      window.location.assign('/');
+      navigateWithTransition('/');
     } catch {
       window.location.href = '/api/auth/logout';
     }

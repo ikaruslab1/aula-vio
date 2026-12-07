@@ -1,6 +1,9 @@
+import { RouteLoadingSentinel } from '@/components/transitions/AuthTransitionProvider';
+
 export default function ProfessorReportsLoading() {
   return (
     <div className="grid min-h-screen w-full grid-cols-1 bg-white text-black lg:h-screen lg:grid-cols-6 lg:overflow-hidden">
+      <RouteLoadingSentinel />
       <aside className="flex flex-col justify-between border-b border-neutral-200 bg-white px-6 py-7 sm:px-10 lg:col-span-2 lg:h-full lg:border-b-0 lg:border-r lg:border-neutral-200 lg:px-10 lg:py-9 xl:px-12 xl:py-10">
         <div className="space-y-6">
           <div className="flex items-center gap-3">

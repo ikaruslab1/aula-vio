@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { ShiroLogo } from '@/components/brand/ShiroLogo';
 import { DashboardBranchedNav } from '@/components/navigation/DashboardBranchedNav';
+import { useAuthTransition } from '@/components/transitions/AuthTransitionProvider';
 import {
   DEFAULT_SEMESTER,
   SEMESTER_OPTIONS,
@@ -66,10 +67,20 @@ export function SubjectsBoardClient({
   initialSubjects,
   todayWeekday,
 }: SubjectsBoardClientProps) {
+  const { phase, navigateWithTransition, notifyDestinationReady } =
+    useAuthTransition();
+  const isHoldingWhite = phase === 'holding-white';
+  const isRevealing = phase === 'revealing';
+  const isTransitioningIn = isHoldingWhite || isRevealing;
+
   const isProfessor = user.role === 'professor';
   const [subjects, setSubjects] = useState<SubjectWithMeta[]>(initialSubjects);
   const [loggingOut, setLoggingOut] = useState(false);
   const [pageIndex, setPageIndex] = useState(0);
+
+  useEffect(() => {
+    notifyDestinationReady('/materias');
+  }, [notifyDestinationReady]);
 
   // Estado modal crear/editar materia
   const [modalOpen, setModalOpen] = useState(false);
@@ -118,7 +129,7 @@ export function SubjectsBoardClient({
     setLoggingOut(true);
     try {
       await fetch('/api/auth/logout', { method: 'POST' });
-      window.location.assign('/');
+      navigateWithTransition('/');
     } catch {
       window.location.href = '/api/auth/logout';
     }
@@ -262,9 +273,24 @@ export function SubjectsBoardClient({
     return (
       <article
         key={subj.id}
-        style={themeStyle}
-        className={`group relative flex min-h-[380px] flex-col justify-between overflow-hidden border-b border-neutral-200 bg-white px-7 py-8 transition-colors duration-500 sm:px-8 lg:col-span-1 lg:h-full lg:min-h-0 lg:border-b-0 lg:border-l lg:border-neutral-200/80 lg:px-7 lg:py-9 xl:px-8 xl:py-10 ${
+        style={
+          isTransitioningIn
+            ? {
+                ...themeStyle,
+                transitionDelay: isRevealing ? `${110 + slotIndex * 90}ms` : '0ms',
+              }
+            : themeStyle
+        }
+        className={`group relative flex min-h-[380px] flex-col justify-between overflow-hidden border-b border-neutral-200 bg-white px-7 py-8 sm:px-8 lg:col-span-1 lg:h-full lg:min-h-0 lg:border-b-0 lg:border-l lg:border-neutral-200/80 lg:px-7 lg:py-9 xl:px-8 xl:py-10 ${
           slotIndex === 0 ? 'lg:border-l-0' : ''
+        } ${
+          isTransitioningIn
+            ? `transition-[opacity,transform] duration-[650ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                isHoldingWhite
+                  ? 'translate-y-4 opacity-0'
+                  : 'translate-y-0 opacity-100'
+              }`
+            : 'transition-colors duration-500'
         }`}
       >
         {/* Capa de fondo con imagen + capa uniforme tintada con modo de fusión */}
@@ -476,7 +502,17 @@ export function SubjectsBoardClient({
       {/* ====================================================================
           SECCIÓN DISTAL IZQUIERDA (2 de 5 espacios en escritorio)
          ==================================================================== */}
-      <aside className="flex flex-col justify-between border-b border-neutral-200 bg-white px-6 py-7 sm:px-10 lg:col-span-2 lg:h-full lg:border-b-0 lg:border-r lg:border-neutral-200 lg:px-10 lg:py-9 xl:px-12 xl:py-10">
+      <aside
+        className={`flex flex-col justify-between border-b border-neutral-200 bg-white px-6 py-7 sm:px-10 lg:col-span-2 lg:h-full lg:border-b-0 lg:border-r lg:border-neutral-200 lg:px-10 lg:py-9 xl:px-12 xl:py-10 ${
+          isTransitioningIn
+            ? `transition-[opacity,transform] duration-[650ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                isHoldingWhite
+                  ? 'translate-y-3 opacity-0'
+                  : 'translate-y-0 opacity-100'
+              }`
+            : ''
+        }`}
+      >
         {/* Parte superior: Marca + Navegación */}
         <div className="space-y-6">
           <div className="flex items-center justify-between gap-4">
@@ -591,7 +627,22 @@ export function SubjectsBoardClient({
           3 SECCIONES DE MATERIAS (1 espacio cada una en escritorio)
          ==================================================================== */}
       {sortedSubjects.length === 0 ? (
-        <section className="flex min-h-[320px] flex-col items-center justify-center bg-white px-6 py-16 text-center lg:col-span-3 lg:h-full">
+        <section
+          style={
+            isTransitioningIn
+              ? { transitionDelay: isRevealing ? '120ms' : '0ms' }
+              : undefined
+          }
+          className={`flex min-h-[320px] flex-col items-center justify-center bg-white px-6 py-16 text-center lg:col-span-3 lg:h-full ${
+            isTransitioningIn
+              ? `transition-[opacity,transform] duration-[650ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                  isHoldingWhite
+                    ? 'translate-y-4 opacity-0'
+                    : 'translate-y-0 opacity-100'
+                }`
+              : ''
+          }`}
+        >
           <BookOpen className="h-10 w-10 text-neutral-300" />
           <h2 className="mt-4 text-base font-semibold text-black">
             Aún no hay materias activas registradas
@@ -620,7 +671,24 @@ export function SubjectsBoardClient({
           {Array.from({ length: emptyDesktopSlotsCount }).map((_, idx) => (
             <div
               key={`empty-slot-${idx}`}
-              className="hidden bg-white lg:col-span-1 lg:flex lg:h-full lg:flex-col lg:items-center lg:justify-center lg:border-l lg:border-neutral-200/80"
+              style={
+                isTransitioningIn
+                  ? {
+                      transitionDelay: isRevealing
+                        ? `${110 + (visibleSubjects.length + idx) * 90}ms`
+                        : '0ms',
+                    }
+                  : undefined
+              }
+              className={`hidden bg-white lg:col-span-1 lg:flex lg:h-full lg:flex-col lg:items-center lg:justify-center lg:border-l lg:border-neutral-200/80 ${
+                isTransitioningIn
+                  ? `transition-[opacity,transform] duration-[650ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                      isHoldingWhite
+                        ? 'translate-y-4 opacity-0'
+                        : 'translate-y-0 opacity-100'
+                    }`
+                  : ''
+              }`}
             >
               {isProfessor && idx === 0 && (
                 <button

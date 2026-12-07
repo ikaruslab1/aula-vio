@@ -1,6 +1,9 @@
+import { RouteLoadingSentinel } from '@/components/transitions/AuthTransitionProvider';
+
 export default function LiveSessionLoading() {
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-[#090A0F] text-[#F3F4F8]">
+      <RouteLoadingSentinel />
       <header className="flex h-15 shrink-0 items-center justify-between gap-3 border-b border-white/8 bg-[#0E1018] px-4 sm:px-6">
         <div className="flex items-center gap-3">
           <div className="h-8 w-8 animate-pulse rounded-lg bg-white/10" />

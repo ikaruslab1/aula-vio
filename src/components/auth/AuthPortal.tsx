@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { formatFullName } from '@/types/database';
 import { ShiroLogo } from '@/components/brand/ShiroLogo';
+import { useAuthTransition } from '@/components/transitions/AuthTransitionProvider';
 
 const AeroShards = dynamic(() => import('./AeroShards'), {
   ssr: false,
@@ -56,6 +57,9 @@ const SHIRO_STUDY_QUOTES = [
 ] as const;
 
 export function AuthPortal() {
+  const { phase, startAuthTransition } = useAuthTransition();
+  const isExiting = phase === 'fading-out' || phase === 'holding-white';
+
   const [activeTab, setActiveTab] = useState<'login' | 'register'>('login');
   const [tabDirection, setTabDirection] = useState<'left' | 'right' | null>(
     null
@@ -247,7 +251,7 @@ export function AuthPortal() {
       !redirectTo.startsWith('//')
         ? redirectTo
         : '/materias';
-    window.location.assign(target);
+    startAuthTransition(target);
   }
 
   async function handleProfessorPinSubmit(e: FormEvent) {
@@ -371,10 +375,18 @@ export function AuthPortal() {
   }
 
   return (
-    <div className="relative min-h-screen w-full bg-white lg:h-screen lg:overflow-hidden lg:bg-black">
+    <div
+      className={`relative min-h-screen w-full bg-white lg:h-screen lg:overflow-hidden ${
+        isExiting ? 'pointer-events-none select-none' : ''
+      }`}
+    >
       {/* Animación WebGPU en todo el fondo (solo en escritorio; carga diferida tras el primer pintado) */}
       {isDesktop && (
-        <div className="fixed inset-0 z-0 bg-black">
+        <div
+          className={`fixed inset-0 z-0 bg-black transition-opacity duration-[600ms] ease-out ${
+            isExiting ? 'opacity-0' : 'opacity-100'
+          }`}
+        >
           {mountAeroShards && !webGpuFailed ? (
             <AeroShards
               shardColor="#797979"
@@ -415,7 +427,13 @@ export function AuthPortal() {
           aria-label="Presentación de Shiro-03"
           className="pointer-events-none hidden lg:flex lg:w-[60%] lg:flex-col lg:items-center lg:justify-end lg:px-12 lg:pb-16"
         >
-          <div className="flex w-full max-w-md flex-col items-center text-center">
+          <div
+            className={`flex w-full max-w-md flex-col items-center text-center transition-all duration-500 ease-out ${
+              isExiting
+                ? 'translate-y-2 scale-[0.98] opacity-0'
+                : 'translate-y-0 scale-100 opacity-100'
+            }`}
+          >
             <div className="relative mb-6">
               {/* Caja de diálogo de Shiro-03 tras >10s de hover */}
               <div
@@ -515,9 +533,19 @@ export function AuthPortal() {
           aria-label="Formularios de acceso"
           className="flex min-h-screen w-full lg:h-screen lg:min-h-0 lg:w-[40%] lg:min-w-[420px] lg:p-3.5 xl:p-4"
         >
-          <div className="flex w-full flex-col justify-between bg-white px-6 py-6 text-zinc-900 [color-scheme:light] sm:px-10 sm:py-8 lg:overflow-y-auto lg:rounded-[22px] lg:px-8 lg:py-7 lg:shadow-2xl xl:px-10">
+          <div
+            className={`flex w-full flex-col justify-between bg-white px-6 py-6 text-zinc-900 [color-scheme:light] transition-shadow duration-500 ease-out sm:px-10 sm:py-8 lg:overflow-y-auto lg:rounded-[22px] lg:px-8 lg:py-7 xl:px-10 ${
+              isExiting ? 'lg:shadow-none' : 'lg:shadow-2xl'
+            }`}
+          >
             {/* Barra superior del bloque blanco */}
-            <header className="flex items-center justify-between gap-4">
+            <header
+              className={`flex items-center justify-between gap-4 transition-all duration-500 ease-out ${
+                isExiting
+                  ? '-translate-y-1 opacity-0'
+                  : 'translate-y-0 opacity-100'
+              }`}
+            >
               <div className="flex flex-col lg:hidden">
                 <span className="text-sm font-semibold leading-tight tracking-tight text-zinc-900">
                   Shiro-03
@@ -535,7 +563,13 @@ export function AuthPortal() {
             </header>
 
             {/* Contenedor central de formularios */}
-            <main className="mx-auto my-auto w-full max-w-sm py-8">
+            <main
+              className={`mx-auto my-auto w-full max-w-sm py-8 transition-all duration-500 ease-out ${
+                isExiting
+                  ? 'translate-y-2 scale-[0.985] opacity-0'
+                  : 'translate-y-0 scale-100 opacity-100'
+              }`}
+            >
               <div className="mb-6 text-center">
                 <h2
                   className="index-fade-up text-2xl font-semibold tracking-tight text-zinc-950"
@@ -935,7 +969,13 @@ export function AuthPortal() {
             </main>
 
             {/* Pie de página del bloque blanco */}
-            <footer className="flex flex-col items-center justify-center text-center text-xs leading-relaxed text-zinc-400">
+            <footer
+              className={`flex flex-col items-center justify-center text-center text-xs leading-relaxed text-zinc-400 transition-all duration-500 ease-out ${
+                isExiting
+                  ? 'translate-y-1 opacity-0'
+                  : 'translate-y-0 opacity-100'
+              }`}
+            >
               <span>© 2026 Shiro-03</span>
               <span>By ikarusLabs</span>
             </footer>
@@ -949,9 +989,15 @@ export function AuthPortal() {
           role="dialog"
           aria-modal="true"
           aria-labelledby="confirm-identity-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm"
+          className={`fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm transition-opacity duration-500 ease-out ${
+            isExiting ? 'pointer-events-none opacity-0' : 'opacity-100'
+          }`}
         >
-          <div className="w-full max-w-md rounded-2xl border border-zinc-200 bg-white p-6 text-zinc-900 shadow-2xl">
+          <div
+            className={`w-full max-w-md rounded-2xl border border-zinc-200 bg-white p-6 text-zinc-900 shadow-2xl transition-all duration-500 ease-out ${
+              isExiting ? 'scale-95 opacity-0' : 'scale-100 opacity-100'
+            }`}
+          >
             <div className="flex items-start justify-between gap-4">
               <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-zinc-200 bg-zinc-100 text-zinc-900">
                 <UserCheck className="h-5 w-5" />
