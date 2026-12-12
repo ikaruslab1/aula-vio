@@ -2,7 +2,7 @@
 
 **Fecha:** 2026-12-12  
 **Proyecto:** Aula en Vivo (UNAM)  
-**Estado:** Listo para aprobación (verificado con revisión técnica)
+**Estado:** Aprobado (Hotspot vía URL externa únicamente)
 
 ---
 
@@ -42,7 +42,7 @@ Actualmente los quizzes en vivo de **Aula en Vivo** solo admiten preguntas de **
 
 ### Enfoque 1 — Esquema Híbrido Polimórfico (`question_type` + `config jsonb`) + Motor Modular por Tipo _(Seleccionado)_
 
-- **Base de datos:** agrega `question_type` y `config jsonb` a `public.quiz_questions`, conserva `public.quiz_options` intacta para `single_choice`, y agrega `earned_points` + `question_scores` a `public.quiz_submissions`. Crea el bucket público de lectura `quiz-media` en Supabase Storage para imágenes de _Hotspot_.
+- **Base de datos:** agrega `question_type` y `config jsonb` a `public.quiz_questions`, conserva `public.quiz_options` intacta para `single_choice`, y agrega `earned_points` + `question_scores` a `public.quiz_submissions`. Las imágenes de _Hotspot_ se configuran exclusivamente mediante URL externa (`https://` o `http://`), sin requerir bucket de almacenamiento adicional.
 - **Arquitectura en código:** un registro tipado de 9 manejadores (`src/lib/quiz-engine/`) donde cada tipo implementa `validateConfig`, `toPublicPayload`, `gradeAnswer` y `buildReview`, acompañado de componentes React pequeños y enfocados para Editor, Jugador y Revisión.
 - **Por qué se eligió:** mantiene una sola consulta SQL para cargar un quiz completo, evita 8+ joins en cada snapshot en vivo, preserva al 100% los quizzes existentes y hace trivial añadir nuevos tipos a futuro.
 
@@ -155,12 +155,11 @@ Todas las preguntas conservan `id`, `quiz_id`, `prompt` (enunciado) y `sort_orde
 #### 9. `hotspot` (Señalar zona en imagen)
 
 - **`config` (BD):**
-  - `image_url: string` (URL de Supabase Storage `quiz-media` o URL `https://` válida).
-  - `image_storage_path?: string | null` (decisión técnica: guarda la ruta relativa en `quiz-media` cuando la imagen se subió desde el editor para habilitar limpieza automática de archivos huérfanos).
+  - `image_url: string` (URL externa válida `https://` o `http://`, sin subida a Storage).
   - `zone`: coordenadas normalizadas `0..1` respecto al ancho y alto reales de la imagen:
     - Rectángulo: `{ shape: 'rect'; x: number; y: number; width: number; height: number }`
     - Círculo/elipse normalizada: `{ shape: 'circle'; cx: number; cy: number; rx: number; ry: number }` (en el editor, al dibujar un círculo visual sobre una imagen con relación de aspecto `W/H`, se guarda `ry = rx * (W / H)` para que la prueba de colisión en el servidor sea 100% independiente de la resolución o pantalla del estudiante).
-- **Validación:** `image_url` válida (`https://` o ruta pública del bucket `quiz-media`), zona contenida en `[0, 1]` con tamaño mínimo (`width >= 0.02 && height >= 0.02` o `rx >= 0.01 && ry >= 0.01`).
+- **Validación:** `image_url` obligatoria con protocolo `http:` o `https:` (máx. 2048 caracteres, consistente con la validación existente de URLs de imagen), zona contenida en `[0, 1]` con tamaño mínimo (`width >= 0.02 && height >= 0.02` o `rx >= 0.01 && ry >= 0.01`).
 - **Payload público:** `{ image_url: string }` (sin `zone`).
 - **Respuesta del estudiante:** `{ x: number; y: number }` (`0 <= x <= 1`, `0 <= y <= 1`).
 - **Calificación:**
@@ -206,17 +205,8 @@ Archivo: `supabase/migrations/0005_quiz_question_types_and_partial_scoring.sql`
      - `correct_count`: cantidad de preguntas 100% correctas (entero, retrocompatible).
      - `score_percentage`: porcentaje basado en `earned_points / total_questions * 100`.
 
-5. **Supabase Storage: Bucket `quiz-media` para Hotspot (decisión técnica compatible con Vercel)**
-   - Bucket público de solo lectura `quiz-media`, límite **`4 MB` (`4194304` bytes)** — ajustado debajo del tope de `4.5 MB` de las Serverless Functions de Vercel considerando el overhead `multipart/form-data`, manteniendo validación estricta de MIME y subida controlada por el servidor. MIME permitidos: `image/jpeg`, `image/png`, `image/webp`, `image/gif`.
-   - Política `public_read_quiz_media` (`FOR SELECT TO public USING (bucket_id = 'quiz-media')`).
-   - Escritura y borrado exclusivos desde Next.js con `service_role` vía `POST` y `DELETE` en `/api/profesor/quizzes/upload-media`.
-   - **Ciclo de limpieza de imágenes huérfanas** (consistente con el borrado actual de PDFs en `presentations`):
-     - Al actualizar un quiz (`PUT`), se eliminan de `quiz-media` los `image_storage_path` previos que ya no estén referenciados por ninguna pregunta del quiz actualizado.
-     - Al eliminar un quiz (`DELETE` quiz) o una sesión completa (`DELETE` session), se eliminan en lote los `image_storage_path` de sus preguntas `hotspot`.
-     - Si el profesor sube una imagen en el modal del editor y luego cancela sin guardar, el cliente solicita limpieza _best-effort_ vía `DELETE /api/profesor/quizzes/upload-media` para los archivos subidos en ese borrador.
-
-6. **Políticas RLS**
-   - `quiz_questions`, `quiz_options` y `quiz_submissions` permanecen **sin políticas para `anon` / `authenticated`**. Todo acceso pasa por Route Handlers autenticados que filtran respuestas antes de responder al cliente.
+5. **Políticas RLS**
+   - `quiz_questions`, `quiz_options` y `quiz_submissions` permanecen **sin políticas para `anon` / `authenticated`**. Todo acceso pasa por Route Handlers autenticados que filtran respuestas antes de responder al cliente. No se requiere bucket nuevo en Storage porque _Hotspot_ usa URLs externas.
 
 ---
 
@@ -234,7 +224,7 @@ Se integra en el modal existente de `QuizVisualEditorClient.tsx`, extrayendo los
   - `fill_blanks`: campo de oración/párrafo con botón **"Insertar hueco"** (convierte el texto seleccionado en `{{palabra}}` o inserta un placeholder), vista previa en tiempo real mostrando los huecos detectados como píldoras numeradas, y sección opcional para agregar **palabras distractoras**.
   - `ordering`: lista numerada (`Paso 1`, `Paso 2`, ...) con controles `↑ / ↓` y aviso _"Escríbelos en el orden correcto; el sistema los desordenará en vivo"_.
   - `categorize`: bloque superior para definir 2 a 4 categorías (con color distintivo automático) y bloque inferior para añadir tarjetas asignando su categoría correcta desde un selector rápido.
-  - `hotspot`: cargador de imagen (selector de archivo / soltar imagen hacia `POST /api/profesor/quizzes/upload-media` **o** campo para pegar URL externa) + lienzo interactivo sobre la imagen cargada con selector `Rectángulo` / `Círculo` donde el docente hace clic y arrastra para trazar o reubicar la zona objetivo en vivo.
+  - `hotspot`: campo para pegar la URL externa de la imagen (`https://` o `http://`) con manejo de estado de carga/error + lienzo interactivo sobre la imagen cargada con selector `Rectángulo` / `Círculo` donde el docente hace clic y arrastra para trazar o reubicar la zona objetivo en vivo.
 - **Tarjetas de resumen por diapositiva:** muestran los badges de tipos contenidos en cada quiz además del conteo de preguntas y el tiempo límite.
 
 ---
@@ -285,7 +275,6 @@ Dentro de la capa de quiz activo en `StudentPresentationClient.tsx`, se extrae e
   - `src/lib/quiz-queries.ts` — delega validación, `toPublicQuiz` y `buildQuizResultsDashboard` al motor modular
   - `src/lib/session-live.ts` y `src/app/api/profesor/sessions/[sessionId]/live-control/route.ts` — pasan la semilla de disparo (`quiz.id + quiz_started_at`) a `toPublicQuiz`
   - `src/app/api/sessions/[sessionId]/quizzes/[quizId]/submit/route.ts` — acepta respuestas polimórficas, califica con puntaje parcial y persiste `earned_points` + `question_scores`
-  - `src/app/api/profesor/quizzes/upload-media/route.ts` — subida autenticada de imágenes para Hotspot a Supabase Storage (`quiz-media`)
 - **UI Modular:**
   - `src/components/quizzes/QuizVisualEditorClient.tsx` + `src/components/quizzes/editors/*`
   - `src/components/classroom/StudentPresentationClient.tsx` + `src/components/quizzes/players/*`
