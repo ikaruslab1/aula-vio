@@ -93,7 +93,7 @@ export function OrderingPlayer({
                 e.dataTransfer.setData('text/plain', String(idx));
               }}
               onDragOver={(e) => {
-                if (disabled) return;
+                if (disabled || dragIndex === null) return;
                 e.preventDefault();
                 setDropIndex(idx);
               }}
@@ -102,11 +102,9 @@ export function OrderingPlayer({
               }}
               onDrop={(e) => {
                 e.preventDefault();
-                const rawFrom = e.dataTransfer.getData('text/plain');
-                const from =
-                  dragIndex !== null ? dragIndex : Number.parseInt(rawFrom, 10);
-                if (Number.isInteger(from) && from >= 0 && from < currentIds.length) {
-                  moveToIndex(from, idx);
+                if (disabled || dragIndex === null) return;
+                if (dragIndex >= 0 && dragIndex < currentIds.length) {
+                  moveToIndex(dragIndex, idx);
                 }
                 setDragIndex(null);
                 setDropIndex(null);

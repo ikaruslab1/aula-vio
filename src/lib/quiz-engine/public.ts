@@ -53,10 +53,22 @@ function buildPublicConfig(
       const pairs = m.pairs ?? [];
       const leftItems = pairs.map((p) => ({ id: p.left_id, label: p.left }));
       const rightRaw = pairs.map((p) => ({ id: p.right_id, label: p.right }));
-      const rightItems =
-        rightRaw.length >= 2
-          ? seededDerangement(rightRaw, `${seed}:matching-right`)
-          : rightRaw;
+      // Usar barajado uniforme (no Sattolo) para no filtrar restricciones negativas en DevTools;
+      // para N >= 3, re-barajar solo si coincide exactamente con el orden original.
+      let rightItems = seededShuffle(rightRaw, `${seed}:matching-right:0`);
+      if (rightRaw.length >= 3) {
+        let attempt = 1;
+        while (
+          attempt <= 6 &&
+          rightItems.every((item, idx) => item.id === rightRaw[idx].id)
+        ) {
+          rightItems = seededShuffle(
+            rightRaw,
+            `${seed}:matching-right:${attempt}`
+          );
+          attempt += 1;
+        }
+      }
       return {
         left_items: leftItems,
         right_items: rightItems,

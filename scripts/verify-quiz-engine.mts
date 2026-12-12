@@ -670,3 +670,69 @@ test('quiz-queries re-exporta motor multi-tipo y CSV exporta puntajes parciales 
   ]);
   assert.match(csv, /,8\.75,10,/);
 });
+
+test('Regresiones de auditoría: ordering sin compactación, hotspot null/"" y single_choice válido', () => {
+  const full = buildNineTypeQuizFixture();
+
+  // Ordering: prefijar un ID inválido o duplicar el primero NO debe desplazar posiciones ni inflar puntaje
+  const shiftedInvalid = gradeQuizSubmission(full, {
+    'q-order': { ordered_ids: ['invalid', 'o1', 'o2', 'o3', 'o4'] },
+  });
+  assert.equal(shiftedInvalid.questionScores['q-order'], 0);
+
+  const duplicatedFirst = gradeQuizSubmission(full, {
+    'q-order': { ordered_ids: ['o1', 'o1', 'o2', 'o3'] },
+  });
+  assert.equal(duplicatedFirst.questionScores['q-order'], 0.25);
+
+  // Hotspot: null, "" o booleanos jamás se coaccionan a 0
+  const topLeftHotspotQuiz: QuizFull = {
+    ...full,
+    questions: [
+      {
+        id: 'q-hot-tl',
+        quiz_id: 'quiz-9',
+        prompt: 'Esquina superior izquierda',
+        question_type: 'hotspot',
+        config: {
+          image_url: 'https://example.com/map.png',
+          zone: { shape: 'rect', x: 0, y: 0, width: 0.2, height: 0.2 },
+        },
+        sort_order: 0,
+        options: [],
+      },
+    ],
+  };
+  const nullHotspot = gradeQuizSubmission(topLeftHotspotQuiz, {
+    'q-hot-tl': { x: null, y: null },
+  });
+  assert.equal(nullHotspot.questionScores['q-hot-tl'], 0);
+  assert.equal(nullHotspot.cleanAnswers['q-hot-tl'], undefined);
+
+  const emptyHotspot = gradeQuizSubmission(topLeftHotspotQuiz, {
+    'q-hot-tl': { x: '', y: '' },
+  });
+  assert.equal(emptyHotspot.questionScores['q-hot-tl'], 0);
+
+  // Validación estricta: short_answer numérico con "" o null es rechazado (no se vuelve 0)
+  const emptyExpectedNum = validateQuizPayload({
+    title: 'Numérico vacío',
+    after_slide_index: 1,
+    time_limit_seconds: 60,
+    questions: [
+      {
+        prompt: 'Número',
+        question_type: 'short_answer',
+        config: { mode: 'number', expected_number: '', tolerance: 0 },
+      },
+    ],
+  });
+  assert.equal(emptyExpectedNum.valid, false);
+
+  // single_choice rechaza option_id arbitrario inexistente al sanitizar
+  const badSingle = gradeQuizSubmission(full, {
+    'q-sc': { option_id: 'no-existe-en-esta-pregunta' },
+  });
+  assert.equal(badSingle.cleanAnswers['q-sc'], undefined);
+  assert.equal(badSingle.questionScores['q-sc'], 0);
+});

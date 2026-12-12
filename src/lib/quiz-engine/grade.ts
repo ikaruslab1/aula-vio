@@ -63,6 +63,24 @@ function isPointInsideZone(x: number, y: number, zone: HotspotZone): boolean {
   return dx * dx + dy * dy <= 1;
 }
 
+function extractStrictHotspotPoint(
+  rawAnswer: unknown
+): { x: number; y: number } | null {
+  const rec = asRecord(rawAnswer);
+  if (!rec) return null;
+  if (typeof rec.x !== 'number' || typeof rec.y !== 'number') {
+    return null;
+  }
+  const { x, y } = rec;
+  if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || x > 1 || y < 0 || y > 1) {
+    return null;
+  }
+  return {
+    x: Math.round(x * 10000) / 10000,
+    y: Math.round(y * 10000) / 10000,
+  };
+}
+
 export function sanitizeAnswerForQuestion(
   question: QuizQuestionWithAnswers,
   rawAnswer: unknown
@@ -72,7 +90,10 @@ export function sanitizeAnswerForQuestion(
   switch (type) {
     case 'single_choice': {
       const optId = extractSingleChoiceOptionId(rawAnswer);
-      return optId ? { option_id: optId } : null;
+      if (!optId) return null;
+      return question.options.some((o) => o.id === optId)
+        ? { option_id: optId }
+        : null;
     }
 
     case 'true_false': {
@@ -152,16 +173,23 @@ export function sanitizeAnswerForQuestion(
       const rec = asRecord(rawAnswer);
       if (!rec || !Array.isArray(rec.ordered_ids)) return null;
       const cfg = (question.config ?? {}) as OrderingConfig;
-      const validIds = new Set((cfg.items ?? []).map((it) => it.id));
-      const ordered: string[] = [];
+      const items = cfg.items ?? [];
+      const validIds = new Set(items.map((it) => it.id));
       const seen = new Set<string>();
-      for (const id of rec.ordered_ids) {
+      // Preservar posiciones originales sin compactar (los inválidos/duplicados quedan como '' para no desplazar índices)
+      const ordered: string[] = [];
+      let validCount = 0;
+      for (let i = 0; i < items.length && i < rec.ordered_ids.length; i++) {
+        const id = rec.ordered_ids[i];
         if (typeof id === 'string' && validIds.has(id) && !seen.has(id)) {
           seen.add(id);
           ordered.push(id);
+          validCount += 1;
+        } else {
+          ordered.push('');
         }
       }
-      return ordered.length > 0 ? { ordered_ids: ordered } : null;
+      return validCount > 0 ? { ordered_ids: ordered } : null;
     }
 
     case 'categorize': {
@@ -185,24 +213,7 @@ export function sanitizeAnswerForQuestion(
     }
 
     case 'hotspot': {
-      const rec = asRecord(rawAnswer);
-      if (!rec) return null;
-      const x = Number(rec.x);
-      const y = Number(rec.y);
-      if (
-        !Number.isFinite(x) ||
-        !Number.isFinite(y) ||
-        x < 0 ||
-        x > 1 ||
-        y < 0 ||
-        y > 1
-      ) {
-        return null;
-      }
-      return {
-        x: Math.round(x * 10000) / 10000,
-        y: Math.round(y * 10000) / 10000,
-      };
+      return extractStrictHotspotPoint(rawAnswer);
     }
   }
 }
@@ -410,11 +421,9 @@ export function gradeQuestion(
 
     case 'hotspot': {
       const cfg = (question.config ?? {}) as HotspotConfig;
-      const rec = asRecord(rawAnswer);
-      if (!rec || !cfg.zone) return { score: 0, is_correct: false };
-      const x = Number(rec.x);
-      const y = Number(rec.y);
-      const ok = isPointInsideZone(x, y, cfg.zone);
+      const pt = extractStrictHotspotPoint(rawAnswer);
+      if (!pt || !cfg.zone) return { score: 0, is_correct: false };
+      const ok = isPointInsideZone(pt.x, pt.y, cfg.zone);
       return { score: ok ? 1 : 0, is_correct: ok };
     }
   }
@@ -737,32 +746,39 @@ export function buildPersonalQuestionReview(
       const itemMap = new Map(correctItems.map((it) => [it.id, it.label]));
       const rec = asRecord(rawAnswer);
       const submittedIds =
-        rec && Array.isArray(rec.ordered_ids)
-          ? rec.ordered_ids.filter((x): x is string => typeof x === 'string')
-          : [];
+        rec && Array.isArray(rec.ordered_ids) ? rec.ordered_ids : [];
       const seen = new Set<string>();
       const studentItems: Array<{
         id: string;
         label: string;
         is_correct_position: boolean;
       }> = [];
+      let validSubmitted = 0;
 
-      for (let i = 0; i < submittedIds.length; i++) {
+      for (let i = 0; i < correctItems.length && i < submittedIds.length; i++) {
         const id = submittedIds[i];
-        if (!itemMap.has(id) || seen.has(id)) continue;
-        seen.add(id);
-        studentItems.push({
-          id,
-          label: itemMap.get(id) ?? '',
-          is_correct_position: correctItems[i]?.id === id,
-        });
+        if (typeof id === 'string' && itemMap.has(id) && !seen.has(id)) {
+          seen.add(id);
+          validSubmitted += 1;
+          studentItems.push({
+            id,
+            label: itemMap.get(id) ?? '',
+            is_correct_position: correctItems[i]?.id === id,
+          });
+        } else {
+          studentItems.push({
+            id: `invalid-${i}`,
+            label: '—',
+            is_correct_position: false,
+          });
+        }
       }
 
       detail = {
         question_type: 'ordering',
         correct_items: correctItems,
-        student_items: studentItems,
-        answered: studentItems.length > 0,
+        student_items: validSubmitted > 0 ? studentItems : [],
+        answered: validSubmitted > 0,
       };
       break;
     }
@@ -799,22 +815,13 @@ export function buildPersonalQuestionReview(
 
     case 'hotspot': {
       const cfg = (question.config ?? {}) as HotspotConfig;
-      const rec = asRecord(rawAnswer);
-      const x = rec ? Number(rec.x) : Number.NaN;
-      const y = rec ? Number(rec.y) : Number.NaN;
-      const hasPoint =
-        Number.isFinite(x) &&
-        Number.isFinite(y) &&
-        x >= 0 &&
-        x <= 1 &&
-        y >= 0 &&
-        y <= 1;
+      const pt = extractStrictHotspotPoint(rawAnswer);
 
       detail = {
         question_type: 'hotspot',
         image_url: cfg.image_url ?? '',
         zone: cfg.zone,
-        student_point: hasPoint ? { x, y } : null,
+        student_point: pt,
       };
       break;
     }

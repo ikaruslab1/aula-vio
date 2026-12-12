@@ -135,22 +135,30 @@ function validateHotspotUrl(raw: unknown): { valid: true; url: string } | { vali
   }
 }
 
+function parseStrictFiniteNumber(raw: unknown): number | null {
+  if (typeof raw === 'number') {
+    return Number.isFinite(raw) ? raw : null;
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    const n = Number(trimmed);
+    return Number.isFinite(n) ? n : null;
+  }
+  return null;
+}
+
 function validateHotspotZone(raw: unknown): { valid: true; zone: HotspotZone } | { valid: false; error: string } {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     return { valid: false, error: 'Debes definir la zona objetivo sobre la imagen.' };
   }
   const z = raw as Record<string, unknown>;
   if (z.shape === 'rect') {
-    const x = Number(z.x);
-    const y = Number(z.y);
-    const width = Number(z.width);
-    const height = Number(z.height);
-    if (
-      !Number.isFinite(x) ||
-      !Number.isFinite(y) ||
-      !Number.isFinite(width) ||
-      !Number.isFinite(height)
-    ) {
+    const x = parseStrictFiniteNumber(z.x);
+    const y = parseStrictFiniteNumber(z.y);
+    const width = parseStrictFiniteNumber(z.width);
+    const height = parseStrictFiniteNumber(z.height);
+    if (x === null || y === null || width === null || height === null) {
       return { valid: false, error: 'Las coordenadas del rectángulo Hotspot son inválidas.' };
     }
     if (x < 0 || y < 0 || x > 1 || y > 1 || width < 0.02 || height < 0.02) {
@@ -180,16 +188,11 @@ function validateHotspotZone(raw: unknown): { valid: true; zone: HotspotZone } |
   }
 
   if (z.shape === 'circle') {
-    const cx = Number(z.cx);
-    const cy = Number(z.cy);
-    const rx = Number(z.rx);
-    const ry = Number(z.ry);
-    if (
-      !Number.isFinite(cx) ||
-      !Number.isFinite(cy) ||
-      !Number.isFinite(rx) ||
-      !Number.isFinite(ry)
-    ) {
+    const cx = parseStrictFiniteNumber(z.cx);
+    const cy = parseStrictFiniteNumber(z.cy);
+    const rx = parseStrictFiniteNumber(z.rx);
+    const ry = parseStrictFiniteNumber(z.ry);
+    if (cx === null || cy === null || rx === null || ry === null) {
       return { valid: false, error: 'Las coordenadas del círculo Hotspot son inválidas.' };
     }
     if (cx < 0 || cx > 1 || cy < 0 || cy > 1 || rx < 0.01 || ry < 0.01 || rx > 1 || ry > 1) {
@@ -380,18 +383,20 @@ function validateQuestion(
       }
 
       if (mode === 'number') {
-        const expectedNumber = Number(rawConfig.expected_number);
+        const expectedNumber = parseStrictFiniteNumber(rawConfig.expected_number);
         const tolerance =
-          rawConfig.tolerance === undefined || rawConfig.tolerance === ''
+          rawConfig.tolerance === undefined ||
+          rawConfig.tolerance === null ||
+          (typeof rawConfig.tolerance === 'string' && rawConfig.tolerance.trim() === '')
             ? 0
-            : Number(rawConfig.tolerance);
-        if (!Number.isFinite(expectedNumber)) {
+            : parseStrictFiniteNumber(rawConfig.tolerance);
+        if (expectedNumber === null) {
           return {
             valid: false,
             error: `La pregunta #${qNumber} (Numérica) requiere un valor numérico esperado válido.`,
           };
         }
-        if (!Number.isFinite(tolerance) || tolerance < 0) {
+        if (tolerance === null || tolerance < 0) {
           return {
             valid: false,
             error: `La tolerancia numérica de la pregunta #${qNumber} debe ser mayor o igual a 0.`,

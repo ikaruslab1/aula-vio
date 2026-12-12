@@ -74,9 +74,17 @@ export function HotspotEditor({ value, onChange }: HotspotEditorProps) {
         zone: { shape: 'circle', cx: pt.x, cy: pt.y, rx, ry },
       });
     } else {
+      const w = 0.05;
+      const h = 0.05;
       onChange({
         ...value,
-        zone: { shape: 'rect', x: pt.x, y: pt.y, width: 0.05, height: 0.05 },
+        zone: {
+          shape: 'rect',
+          x: Math.min(pt.x, 1 - w),
+          y: Math.min(pt.y, 1 - h),
+          width: w,
+          height: h,
+        },
       });
     }
   }
@@ -87,18 +95,20 @@ export function HotspotEditor({ value, onChange }: HotspotEditorProps) {
     if (!pt) return;
 
     if (shape === 'rect') {
-      const x = Math.min(dragOrigin.x, pt.x);
-      const y = Math.min(dragOrigin.y, pt.y);
-      const width = Math.max(0.03, Math.abs(pt.x - dragOrigin.x));
-      const height = Math.max(0.03, Math.abs(pt.y - dragOrigin.y));
+      const rawX = Math.min(dragOrigin.x, pt.x);
+      const rawY = Math.min(dragOrigin.y, pt.y);
+      const width = Math.min(1, Math.max(0.03, Math.abs(pt.x - dragOrigin.x)));
+      const height = Math.min(1, Math.max(0.03, Math.abs(pt.y - dragOrigin.y)));
+      const x = Math.min(rawX, 1 - width);
+      const y = Math.min(rawY, 1 - height);
       onChange({
         ...value,
         zone: {
           shape: 'rect',
           x,
           y,
-          width: Math.min(width, 1 - x),
-          height: Math.min(height, 1 - y),
+          width,
+          height,
         },
       });
     } else {

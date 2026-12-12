@@ -334,11 +334,11 @@ export function serializeDraftQuestion(
           draft.shortAnswer.mode === 'number'
             ? {
                 mode: 'number',
-                expected_number: Number(draft.shortAnswer.expected_number),
+                expected_number: draft.shortAnswer.expected_number.trim(),
                 tolerance:
                   draft.shortAnswer.tolerance.trim() === ''
                     ? 0
-                    : Number(draft.shortAnswer.tolerance),
+                    : draft.shortAnswer.tolerance.trim(),
               }
             : {
                 mode: 'text',
