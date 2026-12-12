@@ -221,6 +221,33 @@ body {
   animation: tab-fade-right 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+/* Superficie Glassmorphic oscura (HUD de presentación en vivo) */
+.glass-hud-panel {
+  background: rgba(10, 12, 16, 0.58);
+  backdrop-filter: blur(22px) saturate(1.55);
+  -webkit-backdrop-filter: blur(22px) saturate(1.55);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    0 24px 60px -16px rgba(0, 0, 0, 0.78),
+    0 4px 16px -4px rgba(0, 0, 0, 0.45);
+}
+
+@keyframes glass-panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.glass-panel-enter {
+  animation: glass-panel-in 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .shiro-logo-interactive:hover,
   .group:hover .shiro-logo-interactive,
@@ -231,7 +258,8 @@ body {
   .index-fade-up,
   .index-zoom-in,
   .tab-fade-left,
-  .tab-fade-right {
+  .tab-fade-right,
+  .glass-panel-enter {
     animation: none;
     opacity: 1;
     transform: none;

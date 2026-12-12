@@ -27,5 +27,4 @@ FROM ranked_sessions AS rs
 WHERE s.id = rs.id
   AND rs.session_num IN (1, 2)
   AND s.background_image_url IS NULL;
-
 COMMIT;

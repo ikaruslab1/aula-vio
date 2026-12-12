@@ -15,6 +15,7 @@ interface SlideCanvasViewerProps {
   totalSlides: number;
   className?: string;
   fitMode?: 'contain' | 'width';
+  fullBleed?: boolean;
 }
 
 export function SlideCanvasViewer({
@@ -23,6 +24,7 @@ export function SlideCanvasViewer({
   totalSlides,
   className = '',
   fitMode = 'contain',
+  fullBleed = false,
 }: SlideCanvasViewerProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const displayCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -46,9 +48,11 @@ export function SlideCanvasViewer({
 
     const updateSize = () => {
       const rect = el.getBoundingClientRect();
-      // Cuantizar a múltiplos de 16px para evitar re-renders excesivos al redimensionar
-      const qWidth = Math.max(240, Math.floor(rect.width / 16) * 16);
-      const qHeight = Math.max(180, Math.floor(rect.height / 16) * 16);
+      // Cuantizar ligeramente para evitar re-renders excesivos al redimensionar;
+      // en modo fullBleed usar precisión de 2px para aprovechar el 100% del viewport
+      const step = fullBleed ? 2 : 16;
+      const qWidth = Math.max(240, Math.floor(rect.width / step) * step);
+      const qHeight = Math.max(180, Math.floor(rect.height / step) * step);
       setContainerSize((prev) =>
         prev.width === qWidth && prev.height === qHeight
           ? prev
@@ -60,7 +64,7 @@ export function SlideCanvasViewer({
     const observer = new ResizeObserver(updateSize);
     observer.observe(el);
     return () => observer.disconnect();
-  }, []);
+  }, [fullBleed]);
 
   // Limpiar caché de bitmaps e iniciar precarga inmediata del PDF en paralelo con la medición del contenedor
   useEffect(() => {
@@ -186,7 +190,11 @@ export function SlideCanvasViewer({
   if (!pdfUrl) {
     return (
       <div
-        className={`flex flex-col items-center justify-center rounded-2xl border border-white/8 bg-[#0D0F16] p-8 text-center ${className}`}
+        className={`flex flex-col items-center justify-center ${
+          fullBleed
+            ? 'h-full w-full bg-[#06070B]'
+            : 'rounded-2xl border border-white/8 bg-[#0D0F16]'
+        } p-8 text-center ${className}`}
       >
         <FileWarning className="h-10 w-10 text-zinc-500" />
         <p className="mt-3 text-sm font-medium text-zinc-300">
@@ -221,9 +229,9 @@ export function SlideCanvasViewer({
                   }
                 : undefined
             }
-            className={`rounded-xl bg-white shadow-2xl transition-opacity duration-150 ${
-              logicalDims ? 'opacity-100' : 'opacity-0'
-            }`}
+            className={`bg-white transition-opacity duration-150 ${
+              fullBleed ? 'shadow-none' : 'rounded-xl shadow-2xl'
+            } ${logicalDims ? 'opacity-100' : 'opacity-0'}`}
           />
 
           {loading && (
