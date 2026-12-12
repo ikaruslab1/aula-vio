@@ -1,18 +1,134 @@
 'use client';
 
+import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   BarChart3,
   Clock,
+  Sparkles,
   Trophy,
   Users,
 } from 'lucide-react';
+import { NyancoinIcon } from '@/components/brand/NyancoinIcon';
 import { QuestionTypeBadge } from '@/components/quizzes/editors/QuestionTypeSelector';
 import { GroupCorrectAnswerPreview } from '@/components/quizzes/review/GroupCorrectAnswerPreview';
 import { QuestionReviewCard } from '@/components/quizzes/review/QuestionReviewCard';
+import { formatNyancoins } from '@/lib/economy/reward';
 import { formatPoints } from '@/lib/quiz-engine/shuffle';
 import { formatElapsedMs } from '@/lib/timezone';
 import type { QuizResultsDashboardData } from '@/types/database';
+
+function AnimatedNyancoinCreditBanner({
+  earned,
+  currentBalance,
+  isLive,
+}: {
+  earned: number;
+  currentBalance: number;
+  isLive: boolean;
+}) {
+  const previousBalance = Math.max(0, currentBalance - earned);
+  const [displayedBalance, setDisplayedBalance] = useState(
+    isLive ? previousBalance : currentBalance
+  );
+  const [displayedEarned, setDisplayedEarned] = useState(isLive ? 0 : earned);
+
+  useEffect(() => {
+    if (!isLive || earned <= 0) {
+      setDisplayedBalance(currentBalance);
+      setDisplayedEarned(earned);
+      return;
+    }
+
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    if (prefersReduced) {
+      setDisplayedBalance(currentBalance);
+      setDisplayedEarned(earned);
+      return;
+    }
+
+    let rafId = 0;
+    const durationMs = 1150;
+    const startMs = performance.now();
+
+    const tick = (now: number) => {
+      const progress = Math.min(1, (now - startMs) / durationMs);
+      const eased = 1 - Math.pow(1 - progress, 3);
+      setDisplayedEarned(Math.round(earned * eased));
+      setDisplayedBalance(
+        Math.round(previousBalance + (currentBalance - previousBalance) * eased)
+      );
+      if (progress < 1) {
+        rafId = window.requestAnimationFrame(tick);
+      }
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [earned, currentBalance, previousBalance, isLive]);
+
+  if (earned <= 0) return null;
+
+  if (!isLive) {
+    return (
+      <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3">
+        <div className="flex items-center gap-2.5">
+          <NyancoinIcon interactive aria-hidden="true" className="h-7 w-7 shrink-0" />
+          <span className="text-sm font-semibold text-emerald-200">
+            Ganaste +{formatNyancoins(earned)} nyancoins en la sesión en vivo
+          </span>
+        </div>
+        <span className="font-mono text-xs text-emerald-300/80">
+          Saldo actual: {formatNyancoins(currentBalance)} nyancoins
+        </span>
+      </div>
+    );
+  }
+
+  return (
+    <div className="mb-5 flex flex-wrap items-center justify-between gap-4 rounded-xl border border-emerald-400/40 bg-gradient-to-r from-emerald-500/15 via-emerald-500/8 to-transparent px-4 py-3.5">
+      <div className="flex items-center gap-3">
+        <div className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-emerald-400/40 bg-[#0C0E15]">
+          <NyancoinIcon
+            animate="pop"
+            interactive
+            aria-hidden="true"
+            className="h-8 w-8"
+          />
+        </div>
+        <div>
+          <p className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-emerald-300">
+            <Sparkles className="h-3.5 w-3.5" />
+            Recompensa acreditada a tu banco
+          </p>
+          <p className="mt-0.5 font-mono text-lg font-bold text-white">
+            <span className="text-emerald-400">
+              +{formatNyancoins(displayedEarned)} nyancoins
+            </span>
+          </p>
+        </div>
+      </div>
+
+      <div className="rounded-lg border border-white/10 bg-[#0C0E15] px-3.5 py-2 text-right">
+        <span className="block text-[10px] uppercase tracking-wider text-zinc-400">
+          Saldo en tu cuenta
+        </span>
+        <div className="mt-0.5 flex items-center justify-end gap-2 font-mono text-sm">
+          <span className="text-zinc-500 line-through">
+            {formatNyancoins(previousBalance)}
+          </span>
+          <span className="text-zinc-500">→</span>
+          <span className="font-bold text-emerald-300">
+            {formatNyancoins(displayedBalance)}
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 interface QuizResultsDashboardProps {
   data: QuizResultsDashboardData;
@@ -62,7 +178,19 @@ export function QuizResultsDashboard({
               </div>
             </div>
           ) : (
-            <div className="mb-6 flex flex-wrap items-center justify-between gap-4 border-b border-white/8 pb-5">
+            <>
+              {(data.personal.nyancoins_earned ?? 0) > 0 && (
+                <AnimatedNyancoinCreditBanner
+                  earned={data.personal.nyancoins_earned ?? 0}
+                  currentBalance={
+                    data.personal.current_balance ??
+                    data.personal.nyancoins_earned ??
+                    0
+                  }
+                  isLive={variant === 'student_live'}
+                />
+              )}
+              <div className="mb-6 flex flex-wrap items-center justify-between gap-4 border-b border-white/8 pb-5">
               <div>
                 <span className="badge-accent rounded-full px-2.5 py-0.5 text-xs font-semibold">
                   Tu resultado personal
@@ -113,6 +241,7 @@ export function QuizResultsDashboard({
                 )}
               </div>
             </div>
+            </>
           )}
 
           {/* Detalle individual pregunta por pregunta */}
@@ -291,6 +420,145 @@ export function QuizResultsDashboard({
           </div>
         </section>
       </div>
+
+      {/* 2b. Gráfica adicional: Nyancoins ganadas en este quiz */}
+      {data.nyancoins_stats && data.nyancoins_stats.coins_per_correct > 0 && (
+        <section
+          className={`rounded-2xl border border-emerald-500/20 bg-[#11141F] p-5 ${
+            isProjector ? 'p-7' : ''
+          }`}
+        >
+          {(() => {
+            const stats = data.nyancoins_stats!;
+            const isPersonalChart = Boolean(
+              showPersonal && data.personal?.participated
+            );
+            const maxBarCoins = Math.max(1, stats.coins_per_correct);
+            const bars = isPersonalChart
+              ? (data.personal?.questions ?? []).map((q, idx) => ({
+                  id: q.question_id,
+                  label: `P${idx + 1}`,
+                  value: q.nyancoins_earned ?? 0,
+                  sublabel:
+                    q.score >= 1
+                      ? 'Completa'
+                      : q.score > 0
+                        ? 'Parcial'
+                        : 'Sin monedas',
+                  tone:
+                    q.score >= 1
+                      ? 'bg-emerald-500'
+                      : q.score > 0
+                        ? 'bg-amber-400'
+                        : 'bg-zinc-700',
+                }))
+              : data.question_breakdown.map((qb, idx) => ({
+                  id: qb.question_id,
+                  label: `P${idx + 1}`,
+                  value: qb.average_nyancoins ?? 0,
+                  sublabel: `Total: ${formatNyancoins(qb.total_nyancoins ?? 0)}`,
+                  tone:
+                    (qb.average_nyancoins ?? 0) >= stats.coins_per_correct * 0.7
+                      ? 'bg-emerald-500'
+                      : (qb.average_nyancoins ?? 0) > 0
+                        ? 'bg-amber-400'
+                        : 'bg-zinc-700',
+                }));
+
+            return (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <NyancoinIcon
+                      interactive
+                      aria-hidden="true"
+                      className="h-7 w-7 shrink-0"
+                    />
+                    <div>
+                      <h3
+                        className={`font-semibold text-white ${
+                          isProjector ? 'text-xl' : 'text-base'
+                        }`}
+                      >
+                        {isPersonalChart
+                          ? 'Nyancoins ganadas en este quiz'
+                          : 'Nyancoins repartidas en este quiz'}
+                      </h3>
+                      <p className="text-xs text-zinc-400">
+                        {stats.coins_per_correct} nyancoins por pregunta correcta
+                        (parciales proporcionales)
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-3 font-mono text-xs">
+                    {isPersonalChart ? (
+                      <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/12 px-3 py-1.5 text-emerald-300">
+                        Total ganado:{' '}
+                        <span className="font-bold text-white">
+                          +{formatNyancoins(data.personal?.nyancoins_earned ?? 0)}
+                        </span>{' '}
+                        / {formatNyancoins(stats.max_possible_per_student)}
+                      </div>
+                    ) : (
+                      <>
+                        <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/12 px-3 py-1.5 text-emerald-300">
+                          Total grupo:{' '}
+                          <span className="font-bold text-white">
+                            {formatNyancoins(stats.total_awarded)}
+                          </span>
+                        </div>
+                        <div className="rounded-lg border border-white/10 bg-[#0C0E16] px-3 py-1.5 text-zinc-300">
+                          Promedio:{' '}
+                          <span className="font-semibold text-white">
+                            {stats.average_awarded}
+                          </span>
+                          /alumno
+                        </div>
+                      </>
+                    )}
+                  </div>
+                </div>
+
+                {/* Gráfica de barras verticales por pregunta */}
+                <div className="mt-5 rounded-xl border border-white/8 bg-[#0C0E16] p-4">
+                  <div className="flex h-36 items-end gap-2.5 sm:gap-4">
+                    {bars.map((bar) => {
+                      const pct = Math.min(
+                        100,
+                        Math.max(4, Math.round((bar.value / maxBarCoins) * 100))
+                      );
+                      return (
+                        <div
+                          key={bar.id}
+                          className="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-1.5"
+                        >
+                          <span className="font-mono text-[11px] font-semibold text-emerald-300">
+                            +{bar.value}
+                          </span>
+                          <div className="flex h-24 w-full max-w-[52px] items-end rounded-lg bg-zinc-900/90 p-1">
+                            <div
+                              style={{ height: `${bar.value > 0 ? pct : 6}%` }}
+                              className={`w-full rounded-md transition-all duration-500 ${bar.tone}`}
+                              title={`${bar.label}: +${bar.value} nyancoins (${bar.sublabel})`}
+                            />
+                          </div>
+                          <span className="font-mono text-[11px] font-medium text-zinc-300">
+                            {bar.label}
+                          </span>
+                          <span className="hidden truncate text-[10px] text-zinc-500 sm:block">
+                            {bar.sublabel}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </>
+            );
+          })()}
+        </section>
+      )}
 
       {/* 3. Desglose rápido grupal por pregunta */}
       {!isCompact && (

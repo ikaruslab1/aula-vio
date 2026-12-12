@@ -27,6 +27,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { NyancoinIcon } from '@/components/brand/NyancoinIcon';
 import {
   createEmptyDraftQuestion,
   draftQuestionFromFull,
@@ -54,6 +55,7 @@ interface QuizVisualEditorClientProps {
 }
 
 const TIME_PRESETS = [30, 45, 60, 90, 120, 180] as const;
+const COIN_PRESETS = [5, 10, 20, 50] as const;
 
 interface SlideQuizzesGridProps {
   slideCount: number;
@@ -149,6 +151,15 @@ const SlideQuizzesGrid = memo(function SlideQuizzesGrid({
                                   <Clock className="h-3 w-3" />
                                   {qz.time_limit_seconds}s
                                 </span>
+                                <span>·</span>
+                                <span className="inline-flex items-center gap-1 text-emerald-300">
+                                  <NyancoinIcon
+                                    interactive={false}
+                                    aria-hidden="true"
+                                    className="h-3.5 w-3.5"
+                                  />
+                                  {qz.coins_per_correct ?? 10}/preg
+                                </span>
                               </p>
                             </div>
 
@@ -235,6 +246,7 @@ export function QuizVisualEditorClient({
   const [quizTitle, setQuizTitle] = useState('');
   const [afterSlideIndex, setAfterSlideIndex] = useState<number>(1);
   const [timeLimitSeconds, setTimeLimitSeconds] = useState<number>(60);
+  const [coinsPerCorrect, setCoinsPerCorrect] = useState<number>(10);
   const [questions, setQuestions] = useState<DraftQuestion[]>(() => [
     createEmptyDraftQuestion(),
   ]);
@@ -294,6 +306,7 @@ export function QuizVisualEditorClient({
       );
       setAfterSlideIndex(slideNumber);
       setTimeLimitSeconds(60);
+      setCoinsPerCorrect(10);
       setQuestions([createEmptyDraftQuestion()]);
       setFormError(null);
       setEditorOpen(true);
@@ -306,6 +319,7 @@ export function QuizVisualEditorClient({
     setQuizTitle(quiz.title);
     setAfterSlideIndex(quiz.after_slide_index);
     setTimeLimitSeconds(quiz.time_limit_seconds);
+    setCoinsPerCorrect(quiz.coins_per_correct ?? 10);
     setQuestions(
       quiz.questions.length > 0
         ? quiz.questions.map(draftQuestionFromFull)
@@ -372,6 +386,7 @@ export function QuizVisualEditorClient({
           title: quizTitle,
           after_slide_index: afterSlideIndex,
           time_limit_seconds: timeLimitSeconds,
+          coins_per_correct: coinsPerCorrect,
           sort_order: existingCountAtSlide,
           questions: questions.map(serializeDraftQuestion),
         }),
@@ -542,6 +557,61 @@ export function QuizVisualEditorClient({
                     {sec}s
                   </button>
                 ))}
+              </div>
+
+              {/* Configuración de recompensa en Nyancoins */}
+              <div className="rounded-xl border border-white/10 bg-[#141824]/70 p-3.5 sm:col-span-12">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="flex items-center gap-2.5">
+                    <NyancoinIcon
+                      interactive
+                      aria-hidden="true"
+                      className="h-7 w-7 shrink-0"
+                    />
+                    <div>
+                      <label className="block text-xs font-semibold text-white">
+                        Nyancoins por respuesta correcta
+                      </label>
+                      <p className="text-[11px] text-zinc-400">
+                        Parciales proporcionales · Incorrectas = 0 · Máx. del quiz:{' '}
+                        <span className="font-mono font-semibold text-emerald-300">
+                          {questions.length * coinsPerCorrect} nyancoins
+                        </span>
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="number"
+                      min={0}
+                      max={1000}
+                      value={coinsPerCorrect}
+                      onChange={(e) =>
+                        setCoinsPerCorrect(
+                          Math.min(1000, Math.max(0, Math.floor(Number(e.target.value) || 0)))
+                        )
+                      }
+                      className="w-24 rounded-xl border border-white/12 bg-[#0D101A] px-3 py-2 font-mono text-sm text-white outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/35"
+                    />
+                    <div className="flex items-center gap-1">
+                      {COIN_PRESETS.map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => setCoinsPerCorrect(preset)}
+                          className={`rounded-lg border px-2.5 py-1.5 font-mono text-xs transition ${
+                            coinsPerCorrect === preset
+                              ? 'badge-accent font-semibold'
+                              : 'border-white/10 bg-[#0D101A] text-zinc-400 hover:text-white'
+                          }`}
+                        >
+                          {preset}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
               </div>
             </div>
 
