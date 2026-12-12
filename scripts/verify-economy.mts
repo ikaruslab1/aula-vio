@@ -7,6 +7,10 @@ import {
   validateGiftNote,
 } from '../src/lib/economy/reward.ts';
 import { validateQuizPayload } from '../src/lib/quiz-engine/validate.ts';
+import {
+  buildQuizResultsDashboard,
+  fetchSingleQuizFull,
+} from '../src/lib/quiz-queries.ts';
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -240,6 +244,21 @@ async function main() {
     );
     assert.equal(awardBErr, null);
     assert.equal(awardedB, 20, 'Fallback pre-0005 debe otorgar 2 * 10 = 20 nyancoins');
+
+    // 5b. Verificar buildQuizResultsDashboard con métricas de nyancoins en vivo
+    const loadedQuiz = await fetchSingleQuizFull(supabase, String(quizId));
+    assert.ok(loadedQuiz, 'fetchSingleQuizFull debe cargar el quiz temporal');
+    assert.equal(loadedQuiz.coins_per_correct, 10);
+    const dashboard = await buildQuizResultsDashboard({
+      supabase,
+      quiz: loadedQuiz,
+      studentId: studentAId,
+    });
+    assert.equal(dashboard.personal?.nyancoins_earned, 18);
+    assert.equal(dashboard.personal?.current_balance, 18);
+    assert.equal(dashboard.nyancoins_stats?.coins_per_correct, 10);
+    assert.equal(dashboard.nyancoins_stats?.total_awarded, 38);
+    assert.equal(dashboard.nyancoins_stats?.max_awarded, 20);
 
     // 6. Transferencia fallida por saldo insuficiente
     const { error: overdraftErr } = await supabase.rpc('nyancoin_transfer', {

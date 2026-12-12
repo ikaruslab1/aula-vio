@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import {
   formatFullName,
   type LeaderboardEntry,
+  type NyancoinQuizStats,
   type PersonalQuestionReview,
   type PersonalQuizSummary,
   type QuestionBreakdownStat,
@@ -13,6 +14,7 @@ import {
   type QuizSubmissionRow,
   type UserRow,
 } from '../types/database.ts';
+import { computeQuestionCoins } from './economy/reward.ts';
 import {
   buildCorrectAnswerSummary,
   buildPersonalQuestionReview,
@@ -168,9 +170,12 @@ export async function buildQuizResultsDashboard(params: {
         )
       : 0;
 
+  const coinsPerCorrect = Math.max(0, Number(quiz.coins_per_correct ?? 10) || 0);
+
   let groupTotalEarnedPoints = 0;
   let groupTotalCorrect = 0;
   let groupTotalIncorrect = 0;
+  const computedCoinsBySubmission = new Map<string, number>();
 
   const questionBreakdown: QuestionBreakdownStat[] = quiz.questions.map((q) => {
     const qType = q.question_type ?? 'single_choice';
@@ -184,6 +189,7 @@ export async function buildQuizResultsDashboard(params: {
     let qPartial = 0;
     let qIncorrect = 0;
     let qScoreSum = 0;
+    let qCoinsSum = 0;
 
     for (const sub of submissions) {
       const storedScore = sub.question_scores?.[q.id];
@@ -191,6 +197,13 @@ export async function buildQuizResultsDashboard(params: {
         typeof storedScore === 'number' && Number.isFinite(storedScore)
           ? Math.min(1, Math.max(0, storedScore))
           : gradeQuestion(q, sub.answers?.[q.id]).score;
+
+      const qCoins = computeQuestionCoins(score, coinsPerCorrect);
+      qCoinsSum += qCoins;
+      computedCoinsBySubmission.set(
+        sub.id,
+        (computedCoinsBySubmission.get(sub.id) ?? 0) + qCoins
+      );
 
       qScoreSum += score;
       if (score >= 1) {
@@ -217,6 +230,8 @@ export async function buildQuizResultsDashboard(params: {
         : 0;
     const avgScorePct =
       qTotal > 0 ? Math.round((qScoreSum / qTotal) * 1000) / 10 : 0;
+    const avgCoins =
+      qTotal > 0 ? Math.round((qCoinsSum / qTotal) * 10) / 10 : 0;
 
     return {
       question_id: q.id,
@@ -234,8 +249,59 @@ export async function buildQuizResultsDashboard(params: {
       partial_percentage: partialPct,
       incorrect_percentage: incorrectPct,
       average_score_percentage: avgScorePct,
+      average_nyancoins: avgCoins,
+      total_nyancoins: qCoinsSum,
     };
   });
+
+  // Consultar recompensas reales acreditadas en el ledger + saldo del estudiante en paralelo
+  const submissionIds = submissions.map((s) => s.id);
+  const [rewardsRes, walletRes] = await Promise.all([
+    submissionIds.length > 0
+      ? supabase
+          .from('nyancoin_transactions')
+          .select('source_submission_id, amount')
+          .eq('kind', 'quiz_reward')
+          .in('source_submission_id', submissionIds)
+          .returns<Array<{ source_submission_id: string | null; amount: number }>>()
+      : Promise.resolve({ data: [] as Array<{ source_submission_id: string | null; amount: number }> }),
+    studentId
+      ? supabase
+          .from('nyancoin_wallets')
+          .select('balance')
+          .eq('student_id', studentId)
+          .maybeSingle<{ balance: number }>()
+      : Promise.resolve({ data: null as { balance: number } | null }),
+  ]);
+
+  const awardedBySubmission = new Map<string, number>();
+  for (const row of rewardsRes.data ?? []) {
+    if (row.source_submission_id) {
+      awardedBySubmission.set(row.source_submission_id, Number(row.amount) || 0);
+    }
+  }
+
+  let totalAwarded = 0;
+  let maxAwarded = 0;
+  for (const sub of submissions) {
+    const coins =
+      awardedBySubmission.get(sub.id) ??
+      computedCoinsBySubmission.get(sub.id) ??
+      0;
+    totalAwarded += coins;
+    if (coins > maxAwarded) maxAwarded = coins;
+  }
+
+  const nyancoinsStats: NyancoinQuizStats = {
+    coins_per_correct: coinsPerCorrect,
+    max_possible_per_student: coinsPerCorrect * quiz.questions.length,
+    total_awarded: totalAwarded,
+    average_awarded:
+      totalSubmissions > 0
+        ? Math.round((totalAwarded / totalSubmissions) * 10) / 10
+        : 0,
+    max_awarded: maxAwarded,
+  };
 
   const groupTotalPossiblePoints = totalSubmissions * quiz.questions.length;
   const roundedEarned = Math.round(groupTotalEarnedPoints * 100) / 100;
@@ -253,13 +319,24 @@ export async function buildQuizResultsDashboard(params: {
     const ownSub = submissions.find((s) => s.student_id === studentId) ?? null;
 
     const personalQuestions: PersonalQuestionReview[] = quiz.questions.map(
-      (q) =>
-        buildPersonalQuestionReview(
+      (q) => {
+        const review = buildPersonalQuestionReview(
           q,
           ownSub?.answers?.[q.id],
           ownSub?.question_scores?.[q.id]
-        )
+        );
+        return {
+          ...review,
+          nyancoins_earned: ownSub
+            ? computeQuestionCoins(review.score, coinsPerCorrect)
+            : 0,
+        };
+      }
     );
+
+    const ownCoinsEarned = ownSub
+      ? awardedBySubmission.get(ownSub.id) ?? 0
+      : 0;
 
     personal = {
       participated: Boolean(ownSub),
@@ -269,6 +346,8 @@ export async function buildQuizResultsDashboard(params: {
       score_percentage: ownSub ? Number(ownSub.score_percentage) : 0,
       elapsed_ms: ownSub?.elapsed_ms ?? null,
       submitted_at: ownSub?.submitted_at ?? null,
+      nyancoins_earned: ownCoinsEarned,
+      current_balance: walletRes.data?.balance ?? 0,
       questions: personalQuestions,
     };
   }
@@ -280,6 +359,7 @@ export async function buildQuizResultsDashboard(params: {
       after_slide_index: quiz.after_slide_index,
       title: quiz.title,
       time_limit_seconds: quiz.time_limit_seconds,
+      coins_per_correct: coinsPerCorrect,
       sort_order: quiz.sort_order,
       was_triggered: quiz.was_triggered,
       created_at: quiz.created_at,
@@ -294,6 +374,7 @@ export async function buildQuizResultsDashboard(params: {
     group_incorrect_percentage: groupIncorrectPct,
     top_three: topThree,
     question_breakdown: questionBreakdown,
+    nyancoins_stats: nyancoinsStats,
     personal,
   };
 }

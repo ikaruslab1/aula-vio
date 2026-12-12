@@ -160,6 +160,22 @@ export async function POST(request: Request, context: RouteContext) {
       );
     }
 
+    // Acreditar nyancoins de forma atómica e idempotente (best-effort: nunca falla la entrega)
+    let nyancoinsEarned = 0;
+    try {
+      const { data: awarded, error: awardError } = await supabase.rpc(
+        'nyancoin_award_submission',
+        { p_submission_id: submission.id }
+      );
+      if (awardError) {
+        console.error('[quiz/submit] Error otorgando nyancoins:', awardError);
+      } else if (typeof awarded === 'number' && Number.isFinite(awarded)) {
+        nyancoinsEarned = awarded;
+      }
+    } catch (awardEx) {
+      console.error('[quiz/submit] Excepción otorgando nyancoins:', awardEx);
+    }
+
     const { count } = await supabase
       .from('quiz_submissions')
       .select('id', { count: 'exact', head: true })
@@ -182,6 +198,7 @@ export async function POST(request: Request, context: RouteContext) {
         submitted_at: submission.submitted_at,
         elapsed_ms: submission.elapsed_ms,
       },
+      nyancoins_earned: nyancoinsEarned,
       submitted_count: submittedCount,
       server_now: serverNowIso,
     });
