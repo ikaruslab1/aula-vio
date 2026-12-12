@@ -26,6 +26,7 @@ interface PageProps {
 
 interface SessionWithResourcesRow extends SessionRow {
   session_resources?: SessionResourceRow[] | null;
+  quizzes?: Array<{ id: string }> | null;
 }
 
 export default async function SubjectDetailPage({ params }: PageProps) {
@@ -40,8 +41,8 @@ export default async function SubjectDetailPage({ params }: PageProps) {
 
   const supabase = createServiceSupabaseClient();
 
-  // 1 solo viaje paralelo a BD: usuario + todas las materias activas + sesiones con recursos + conteo de quizzes
-  const [user, allSubjectsRes, sessionsRes, quizzesRes] = await Promise.all([
+  // 1 solo viaje paralelo a BD: usuario + todas las materias activas + sesiones con recursos y conteo de quizzes embebido
+  const [user, allSubjectsRes, sessionsRes] = await Promise.all([
     hydrateSessionUserFromClaims(claims),
     supabase
       .from('subjects')
@@ -51,15 +52,11 @@ export default async function SubjectDetailPage({ params }: PageProps) {
       .returns<SubjectRow[]>(),
     supabase
       .from('sessions')
-      .select('*, session_resources(*)')
+      .select('*, session_resources(*), quizzes(id)')
       .eq('subject_id', subjectId)
       .order('session_date', { ascending: true })
       .order('start_time', { ascending: true })
       .returns<SessionWithResourcesRow[]>(),
-    supabase
-      .from('quizzes')
-      .select('session_id')
-      .returns<Array<{ session_id: string }>>(),
   ]);
 
   if (!user) {
@@ -93,17 +90,9 @@ export default async function SubjectDetailPage({ params }: PageProps) {
     notFound();
   }
 
-  const quizCountsBySession = new Map<string, number>();
-  for (const q of quizzesRes.data ?? []) {
-    quizCountsBySession.set(
-      q.session_id,
-      (quizCountsBySession.get(q.session_id) ?? 0) + 1
-    );
-  }
-
   const initialSessions: SessionCardItem[] = (sessionsRes.data ?? []).map(
     (rawSess, idx) => {
-      const { session_resources, ...sessOnly } = rawSess;
+      const { session_resources, quizzes, ...sessOnly } = rawSess;
       const normalized = normalizeSessionBackgroundUrl(sessOnly, idx);
       const sortedResources = [...(session_resources ?? [])].sort(
         (a, b) => a.sort_order - b.sort_order
@@ -111,7 +100,7 @@ export default async function SubjectDetailPage({ params }: PageProps) {
       return {
         ...normalized,
         resources: sortedResources,
-        quizzes_count: quizCountsBySession.get(normalized.id) ?? 0,
+        quizzes_count: quizzes?.length ?? 0,
       };
     }
   );

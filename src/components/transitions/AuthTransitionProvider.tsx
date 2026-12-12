@@ -25,15 +25,15 @@ interface AuthTransitionContextValue {
   registerLoading: () => () => void;
 }
 
-const FADE_OUT_MS = 550;
-const WHITE_HOLD_MS = 1100;
-const RELOAD_WHITE_HOLD_MS = 950;
-const REVEAL_MS = 950;
-const SAFETY_TIMEOUT_MS = 8000;
+const FADE_OUT_MS = 140;
+const WHITE_HOLD_MS = 0;
+const RELOAD_WHITE_HOLD_MS = 40;
+const REVEAL_MS = 220;
+const SAFETY_TIMEOUT_MS = 6000;
 
-const REDUCED_FADE_OUT_MS = 160;
-const REDUCED_WHITE_HOLD_MS = 250;
-const REDUCED_REVEAL_MS = 220;
+const REDUCED_FADE_OUT_MS = 0;
+const REDUCED_WHITE_HOLD_MS = 0;
+const REDUCED_REVEAL_MS = 80;
 
 const AuthTransitionContext = createContext<AuthTransitionContextValue>({
   phase: 'idle',
@@ -133,12 +133,14 @@ export function AuthTransitionProvider({ children }: { children: ReactNode }) {
     // Esperar dos frames para que la vista destino pinte su estado inicial antes de revelar
     raf1Ref.current = window.requestAnimationFrame(() => {
       raf2Ref.current = window.requestAnimationFrame(() => {
+        phaseRef.current = 'revealing';
         setPhase('revealing');
         revealTimerRef.current = window.setTimeout(() => {
           targetPathRef.current = null;
           minHoldElapsedRef.current = false;
           routeChangedRef.current = false;
           revealingStartedRef.current = false;
+          phaseRef.current = 'idle';
           setPhase('idle');
         }, revealMs);
       });
@@ -212,21 +214,30 @@ export function AuthTransitionProvider({ children }: { children: ReactNode }) {
       const fadeOutMs = reduced ? REDUCED_FADE_OUT_MS : FADE_OUT_MS;
       const whiteHoldMs = reduced ? REDUCED_WHITE_HOLD_MS : WHITE_HOLD_MS;
 
+      // Iniciar la navegación de inmediato en paralelo con el fade-out (0ms de espera muerta)
+      phaseRef.current = 'fading-out';
       setPhase('fading-out');
+      router.push(normalizedTarget);
 
       fadeTimerRef.current = window.setTimeout(() => {
+        phaseRef.current = 'holding-white';
         setPhase('holding-white');
-        router.push(normalizedTarget);
 
-        holdTimerRef.current = window.setTimeout(() => {
+        if (whiteHoldMs <= 0) {
           minHoldElapsedRef.current = true;
           maybeReveal();
-        }, whiteHoldMs);
+        } else {
+          holdTimerRef.current = window.setTimeout(() => {
+            minHoldElapsedRef.current = true;
+            maybeReveal();
+          }, whiteHoldMs);
+        }
 
         safetyTimerRef.current = window.setTimeout(() => {
           if (targetPathRef.current) {
             window.location.assign(targetPathRef.current);
           } else {
+            phaseRef.current = 'idle';
             setPhase('idle');
           }
         }, SAFETY_TIMEOUT_MS);
@@ -259,15 +270,17 @@ export function AuthTransitionProvider({ children }: { children: ReactNode }) {
     [maybeReveal, pathname]
   );
 
-  // Detectar cuando Next.js completa el cambio de ruta
+  // Detectar cuando Next.js completa el cambio de ruta (incluso durante fading-out)
   useEffect(() => {
     if (
-      phase === 'holding-white' &&
+      (phase === 'fading-out' || phase === 'holding-white') &&
       targetPathRef.current &&
       pathname !== originPathnameRef.current
     ) {
       routeChangedRef.current = true;
-      maybeReveal();
+      if (phase === 'holding-white') {
+        maybeReveal();
+      }
     }
   }, [pathname, phase, maybeReveal]);
 
@@ -357,18 +370,18 @@ export function AuthTransitionProvider({ children }: { children: ReactNode }) {
     >
       {children}
 
-      <div
-        aria-hidden="true"
-        className={`fixed inset-0 z-[100] bg-white ${
-          phase === 'fading-out'
-            ? 'pointer-events-auto opacity-100 transition-opacity duration-[550ms] ease-out'
-            : phase === 'holding-white'
-              ? 'pointer-events-auto opacity-100 transition-none'
-              : phase === 'revealing'
-                ? 'pointer-events-none opacity-0 transition-opacity duration-[550ms] ease-out'
-                : 'pointer-events-none opacity-0 transition-none'
-        }`}
-      />
+      {phase !== 'idle' && (
+        <div
+          aria-hidden="true"
+          className={`fixed inset-0 z-[100] bg-white ${
+            phase === 'fading-out'
+              ? 'pointer-events-auto opacity-100 transition-opacity duration-[140ms] ease-out'
+              : phase === 'holding-white'
+                ? 'pointer-events-auto opacity-100 transition-none'
+                : 'pointer-events-none opacity-0 transition-opacity duration-[220ms] ease-out'
+          }`}
+        />
+      )}
     </AuthTransitionContext.Provider>
   );
 }

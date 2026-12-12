@@ -131,7 +131,7 @@ export function CategorizeEditor({ value, onChange }: CategorizeEditorProps) {
                 placeholder={`Nombre categoría ${idx + 1}...`}
                 value={cat.label}
                 onChange={(e) => updateCategoryLabel(cat.id, e.target.value)}
-                className="flex-1 bg-transparent px-1.5 py-1 text-sm text-white placeholder-white/40 outline-none"
+                className="min-w-0 flex-1 bg-transparent px-1.5 py-1.5 text-sm text-white caret-white placeholder-white/40 outline-none"
                 required
               />
               <button

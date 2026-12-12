@@ -122,3 +122,97 @@ export async function renderSlideOffscreen(params: {
     logicalHeight: Math.round(logicalViewport.height),
   };
 }
+
+// ============================================================================
+// Cola con concurrencia acotada + caché LRU para miniaturas (evita congelar UI)
+// ============================================================================
+const MAX_CONCURRENT_THUMBS = 2;
+const MAX_CACHED_THUMBS = 120;
+const thumbnailCache = new Map<string, string>();
+const thumbnailInFlight = new Map<string, Promise<string | null>>();
+
+let activeThumbJobs = 0;
+const thumbQueue: Array<() => void> = [];
+
+function enqueueThumbJob<T>(fn: () => Promise<T>): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const run = () => {
+      activeThumbJobs += 1;
+      fn()
+        .then(resolve, reject)
+        .finally(() => {
+          activeThumbJobs = Math.max(0, activeThumbJobs - 1);
+          const next = thumbQueue.shift();
+          if (next) next();
+        });
+    };
+
+    if (activeThumbJobs < MAX_CONCURRENT_THUMBS) {
+      run();
+    } else {
+      thumbQueue.push(run);
+    }
+  });
+}
+
+export function getCachedThumbnailDataUrl(
+  pdfUrl: string,
+  pageNumber: number,
+  maxWidth: number
+): string | null {
+  return thumbnailCache.get(`${pdfUrl}|${pageNumber}|${maxWidth}`) ?? null;
+}
+
+/**
+ * Renderiza una miniatura JPEG ligera con cola de concurrencia (máx. 2 a la vez)
+ * y caché en memoria para que el editor visual no sature el hilo principal ni la GPU.
+ */
+export function renderThumbnailDataUrl(params: {
+  pdfUrl: string;
+  pageNumber: number;
+  maxWidth: number;
+}): Promise<string | null> {
+  const key = `${params.pdfUrl}|${params.pageNumber}|${params.maxWidth}`;
+  const cached = thumbnailCache.get(key);
+  if (cached) {
+    return Promise.resolve(cached);
+  }
+
+  const inflight = thumbnailInFlight.get(key);
+  if (inflight) {
+    return inflight;
+  }
+
+  const job = enqueueThumbJob(async () => {
+    const pdfDoc = await loadPdfDocument(params.pdfUrl);
+    if (params.pageNumber > pdfDoc.numPages) {
+      return null;
+    }
+
+    const bmp = await renderSlideOffscreen({
+      pdfDoc,
+      pageNumber: params.pageNumber,
+      maxWidth: params.maxWidth,
+      pixelRatio: 1,
+    });
+
+    const dataUrl = bmp.canvas.toDataURL('image/jpeg', 0.82);
+    // Liberar backing store del canvas temporal
+    bmp.canvas.width = 0;
+    bmp.canvas.height = 0;
+
+    if (thumbnailCache.size >= MAX_CACHED_THUMBS) {
+      const oldest = thumbnailCache.keys().next().value;
+      if (oldest) thumbnailCache.delete(oldest);
+    }
+    thumbnailCache.set(key, dataUrl);
+    return dataUrl;
+  })
+    .catch(() => null)
+    .finally(() => {
+      thumbnailInFlight.delete(key);
+    });
+
+  thumbnailInFlight.set(key, job);
+  return job;
+}

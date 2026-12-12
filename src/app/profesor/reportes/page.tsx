@@ -20,45 +20,24 @@ export default async function ProfessorReportsPage() {
 
   const supabase = createServiceSupabaseClient();
 
-  const [user, subjectsRes, sessionsRes, studentsRes, initialRows] =
-    await Promise.all([
-      hydrateSessionUserFromClaims(claims),
-      supabase
-        .from('subjects')
-        .select('*')
-        .order('name', { ascending: true })
-        .returns<SubjectRow[]>(),
-      supabase
-        .from('sessions')
-        .select('id, subject_id, title, session_date')
-        .order('session_date', { ascending: true })
-        .returns<
-          Array<
-            Pick<SessionRow, 'id' | 'subject_id' | 'title' | 'session_date'>
-          >
-        >(),
-      supabase
-        .from('users')
-        .select(
-          'id, account_number, first_name, paternal_surname, maternal_surname, group_code'
-        )
-        .eq('role', 'student')
-        .order('paternal_surname', { ascending: true })
-        .returns<
-          Array<
-            Pick<
-              UserRow,
-              | 'id'
-              | 'account_number'
-              | 'first_name'
-              | 'paternal_surname'
-              | 'maternal_surname'
-              | 'group_code'
-            >
-          >
-        >(),
-      computeStudentReports(supabase, {}),
-    ]);
+  const [user, subjectsRes, sessionsRes, initialRows] = await Promise.all([
+    hydrateSessionUserFromClaims(claims),
+    supabase
+      .from('subjects')
+      .select('*')
+      .order('name', { ascending: true })
+      .returns<SubjectRow[]>(),
+    supabase
+      .from('sessions')
+      .select('id, subject_id, title, session_date')
+      .order('session_date', { ascending: true })
+      .returns<
+        Array<
+          Pick<SessionRow, 'id' | 'subject_id' | 'title' | 'session_date'>
+        >
+      >(),
+    computeStudentReports(supabase, {}),
+  ]);
 
   if (!user) {
     redirect('/api/auth/logout');
@@ -82,6 +61,25 @@ export default async function ProfessorReportsPage() {
       return a.created_at.localeCompare(b.created_at);
     });
 
+  const studentsForFilter: Array<
+    Pick<
+      UserRow,
+      | 'id'
+      | 'account_number'
+      | 'first_name'
+      | 'paternal_surname'
+      | 'maternal_surname'
+      | 'group_code'
+    >
+  > = initialRows.map((row) => ({
+    id: row.student_id,
+    account_number: row.account_number,
+    first_name: row.first_name,
+    paternal_surname: row.paternal_surname,
+    maternal_surname: row.maternal_surname,
+    group_code: row.group_code,
+  }));
+
   return (
     <div className="min-h-screen bg-white text-black lg:h-screen lg:overflow-hidden">
       <ReportsDashboardClient
@@ -89,7 +87,7 @@ export default async function ProfessorReportsPage() {
         allSubjects={activeNavSubjects}
         subjects={allSubjects}
         sessions={sessionsRes.data ?? []}
-        students={studentsRes.data ?? []}
+        students={studentsForFilter}
         initialRows={initialRows}
       />
     </div>

@@ -1,28 +1,43 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { Loader2 } from 'lucide-react';
-import { loadPdfDocument, renderSlideOffscreen } from '@/lib/pdf-client';
+import {
+  getCachedThumbnailDataUrl,
+  renderThumbnailDataUrl,
+} from '@/lib/pdf-client';
 
 interface SlideThumbnailProps {
   pdfUrl: string | null;
   pageNumber: number; // 1-based
   width?: number;
+  paused?: boolean;
   className?: string;
 }
 
-export function SlideThumbnail({
+export const SlideThumbnail = memo(function SlideThumbnail({
   pdfUrl,
   pageNumber,
   width = 240,
+  paused = false,
   className = '',
 }: SlideThumbnailProps) {
   const wrapperRef = useRef<HTMLDivElement | null>(null);
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [inView, setInView] = useState(false);
-  const [rendered, setRendered] = useState(false);
+  const [dataUrl, setDataUrl] = useState<string | null>(() =>
+    pdfUrl ? getCachedThumbnailDataUrl(pdfUrl, pageNumber, width) : null
+  );
 
   useEffect(() => {
+    if (!pdfUrl) {
+      setDataUrl(null);
+      return;
+    }
+    setDataUrl(getCachedThumbnailDataUrl(pdfUrl, pageNumber, width));
+  }, [pdfUrl, pageNumber, width]);
+
+  useEffect(() => {
+    if (dataUrl) return;
     const el = wrapperRef.current;
     if (!el) return;
 
@@ -33,55 +48,31 @@ export function SlideThumbnail({
           observer.disconnect();
         }
       },
-      { rootMargin: '250px' }
+      { rootMargin: '120px' }
     );
 
     observer.observe(el);
     return () => observer.disconnect();
-  }, []);
+  }, [dataUrl]);
 
   useEffect(() => {
-    setRendered(false);
-  }, [pdfUrl, pageNumber]);
-
-  useEffect(() => {
-    if (!inView || !pdfUrl) return;
+    if (!inView || !pdfUrl || dataUrl || paused) return;
     let cancelled = false;
 
-    async function renderThumb() {
-      if (!pdfUrl) return;
-      try {
-        const pdfDoc = await loadPdfDocument(pdfUrl);
-        if (cancelled || pageNumber > pdfDoc.numPages) return;
-
-        const bmp = await renderSlideOffscreen({
-          pdfDoc,
-          pageNumber,
-          maxWidth: width,
-          pixelRatio: 1.5,
-        });
-        if (cancelled) return;
-
-        const canvas = canvasRef.current;
-        if (canvas) {
-          canvas.width = bmp.canvas.width;
-          canvas.height = bmp.canvas.height;
-          const ctx = canvas.getContext('2d', { alpha: false });
-          if (ctx) {
-            ctx.drawImage(bmp.canvas, 0, 0);
-          }
-          setRendered(true);
-        }
-      } catch {
-        // Silenciar miniatura fallida individual
+    void renderThumbnailDataUrl({
+      pdfUrl,
+      pageNumber,
+      maxWidth: width,
+    }).then((url) => {
+      if (!cancelled && url) {
+        setDataUrl(url);
       }
-    }
+    });
 
-    void renderThumb();
     return () => {
       cancelled = true;
     };
-  }, [inView, pdfUrl, pageNumber, width]);
+  }, [inView, pdfUrl, pageNumber, width, dataUrl, paused]);
 
   return (
     <div
@@ -89,24 +80,24 @@ export function SlideThumbnail({
       className={`relative aspect-video w-full overflow-hidden rounded-lg border border-white/10 bg-[#0D0F16] ${className}`}
     >
       {pdfUrl ? (
-        <>
-          <canvas
-            ref={canvasRef}
-            className={`h-full w-full object-contain transition-opacity duration-200 ${
-              rendered ? 'opacity-100' : 'opacity-0'
-            }`}
+        dataUrl ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={dataUrl}
+            alt={`Miniatura diapositiva ${pageNumber}`}
+            decoding="async"
+            className="h-full w-full object-contain"
           />
-          {!rendered && (
-            <div className="absolute inset-0 flex items-center justify-center">
-              <Loader2 className="h-4 w-4 animate-spin text-zinc-500" />
-            </div>
-          )}
-        </>
+        ) : (
+          <div className="absolute inset-0 flex items-center justify-center">
+            <Loader2 className="h-4 w-4 animate-spin text-zinc-500" />
+          </div>
+        )
       ) : (
-        <div className="flex h-full w-full items-center justify-center text-xs font-mono text-zinc-600">
+        <div className="flex h-full w-full items-center justify-center font-mono text-xs text-zinc-600">
           Diapositiva {pageNumber}
         </div>
       )}
     </div>
   );
-}
+});

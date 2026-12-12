@@ -1,7 +1,10 @@
 import { notFound, redirect } from 'next/navigation';
 import { AppTopbar } from '@/components/layout/AppTopbar';
 import { QuizVisualEditorClient } from '@/components/quizzes/QuizVisualEditorClient';
-import { getCurrentSessionUser } from '@/lib/auth';
+import {
+  getVerifiedCookieClaims,
+  hydrateSessionUserFromClaims,
+} from '@/lib/auth';
 import { fetchFullQuizzesForSession } from '@/lib/quiz-queries';
 import { createServiceSupabaseClient } from '@/lib/supabase/server';
 import { PROFESSOR_ACCOUNT_NUMBER } from '@/lib/validation';
@@ -13,10 +16,41 @@ interface PageProps {
   params: Promise<{ sessionId: string }>;
 }
 
+interface SessionWithEmbeddedSubject extends SessionRow {
+  subjects?: SubjectRow | SubjectRow[] | null;
+}
+
 export default async function ProfessorSessionQuizzesPage({
   params,
 }: PageProps) {
-  const user = await getCurrentSessionUser();
+  const [claims, { sessionId }] = await Promise.all([
+    getVerifiedCookieClaims(),
+    params,
+  ]);
+
+  if (!claims) {
+    redirect('/api/auth/logout');
+  }
+  if (
+    claims.role !== 'professor' ||
+    claims.accountNumber !== PROFESSOR_ACCOUNT_NUMBER
+  ) {
+    redirect('/materias');
+  }
+
+  const supabase = createServiceSupabaseClient();
+
+  // 1 solo viaje paralelo a BD: usuario + sesión con materia embebida + quizzes completos
+  const [user, sessionRes, initialQuizzes] = await Promise.all([
+    hydrateSessionUserFromClaims(claims),
+    supabase
+      .from('sessions')
+      .select('*, subjects(*)')
+      .eq('id', sessionId)
+      .maybeSingle<SessionWithEmbeddedSubject>(),
+    fetchFullQuizzesForSession(supabase, sessionId),
+  ]);
+
   if (!user) {
     redirect('/api/auth/logout');
   }
@@ -27,30 +61,19 @@ export default async function ProfessorSessionQuizzesPage({
     redirect('/materias');
   }
 
-  const { sessionId } = await params;
-  const supabase = createServiceSupabaseClient();
-
-  const { data: session } = await supabase
-    .from('sessions')
-    .select('*')
-    .eq('id', sessionId)
-    .maybeSingle<SessionRow>();
-
-  if (!session) {
+  const rawSession = sessionRes.data;
+  if (!rawSession) {
     notFound();
   }
 
-  const { data: subject } = await supabase
-    .from('subjects')
-    .select('*')
-    .eq('id', session.subject_id)
-    .maybeSingle<SubjectRow>();
+  const { subjects: embeddedSubject, ...session } = rawSession;
+  const subject = Array.isArray(embeddedSubject)
+    ? embeddedSubject[0]
+    : embeddedSubject;
 
   if (!subject) {
     notFound();
   }
-
-  const initialQuizzes = await fetchFullQuizzesForSession(supabase, session.id);
 
   return (
     <div className="min-h-screen bg-[#090A0F]">

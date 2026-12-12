@@ -92,7 +92,7 @@ export function MultiSelectEditor({
             placeholder={`Opción ${idx + 1}...`}
             value={opt.label}
             onChange={(e) => updateLabel(idx, e.target.value)}
-            className="flex-1 bg-transparent px-2 py-1 text-sm text-white placeholder-zinc-600 outline-none"
+            className="min-w-0 flex-1 bg-transparent px-2 py-1.5 text-sm text-white caret-white placeholder-zinc-600 outline-none"
             required
           />
 
