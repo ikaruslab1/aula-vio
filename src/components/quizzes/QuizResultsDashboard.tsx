@@ -2,14 +2,15 @@
 
 import {
   AlertTriangle,
-  Award,
   BarChart3,
-  CheckCircle2,
   Clock,
   Trophy,
   Users,
-  XCircle,
 } from 'lucide-react';
+import { QuestionTypeBadge } from '@/components/quizzes/editors/QuestionTypeSelector';
+import { GroupCorrectAnswerPreview } from '@/components/quizzes/review/GroupCorrectAnswerPreview';
+import { QuestionReviewCard } from '@/components/quizzes/review/QuestionReviewCard';
+import { formatPoints } from '@/lib/quiz-engine/shuffle';
 import { formatElapsedMs } from '@/lib/timezone';
 import type { QuizResultsDashboardData } from '@/types/database';
 
@@ -27,6 +28,13 @@ export function QuizResultsDashboard({
   const showPersonal =
     (variant === 'student_live' || variant === 'student_review') &&
     data.personal !== null;
+
+  const personalPartialCount = data.personal
+    ? data.personal.questions.filter((q) => q.score > 0 && q.score < 1).length
+    : 0;
+  const personalIncorrectCount = data.personal
+    ? data.personal.questions.filter((q) => q.score <= 0).length
+    : 0;
 
   return (
     <div
@@ -48,8 +56,8 @@ export function QuizResultsDashboard({
                 </h3>
                 <p className="mt-1 text-xs text-amber-200/80">
                   {variant === 'student_review'
-                    ? 'A continuación puedes estudiar todas las preguntas con su respuesta correcta marcada.'
-                    : 'Puedes revisar las respuestas correctas y las estadísticas del grupo abajo.'}
+                    ? 'A continuación puedes estudiar todas las preguntas con su solución marcada.'
+                    : 'Puedes revisar las soluciones correctas y las estadísticas del grupo abajo.'}
                 </p>
               </div>
             </div>
@@ -60,26 +68,33 @@ export function QuizResultsDashboard({
                   Tu resultado personal
                 </span>
                 <h3 className="mt-2 text-xl font-semibold text-white">
-                  Obtuviste {data.personal.correct_count} de{' '}
-                  {data.personal.total_questions} aciertos (
+                  Obtuviste {formatPoints(data.personal.earned_points)} de{' '}
+                  {data.personal.total_questions} puntos (
                   {data.personal.score_percentage}%)
                 </h3>
               </div>
 
-              <div className="flex items-center gap-4 rounded-xl border border-white/8 bg-[#0C0E15] px-4 py-2.5">
+              <div className="flex flex-wrap items-center gap-4 rounded-xl border border-white/8 bg-[#0C0E15] px-4 py-2.5">
                 <div>
                   <span className="block text-[11px] uppercase tracking-wider text-zinc-500">
-                    Aciertos / Errores
+                    Desempeño por pregunta
                   </span>
                   <span className="font-mono text-sm font-semibold text-white">
                     <span className="text-emerald-400">
                       {data.personal.correct_count} bien
-                    </span>{' '}
+                    </span>
+                    {personalPartialCount > 0 && (
+                      <>
+                        {' '}
+                        ·{' '}
+                        <span className="text-amber-300">
+                          {personalPartialCount} parcial
+                        </span>
+                      </>
+                    )}{' '}
                     ·{' '}
                     <span className="text-rose-400">
-                      {data.personal.total_questions -
-                        data.personal.correct_count}{' '}
-                      mal
+                      {personalIncorrectCount} mal
                     </span>
                   </span>
                 </div>
@@ -103,58 +118,15 @@ export function QuizResultsDashboard({
           {/* Detalle individual pregunta por pregunta */}
           <div className="space-y-3">
             <h4 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
-              Revisión de preguntas y respuestas correctas
+              Revisión de preguntas y soluciones correctas
             </h4>
             {data.personal.questions.map((q, idx) => (
-              <div
+              <QuestionReviewCard
                 key={q.question_id}
-                className={`rounded-xl border p-4 ${
-                  data.personal?.participated
-                    ? q.is_correct
-                      ? 'border-emerald-500/30 bg-emerald-500/[0.06]'
-                      : 'border-rose-500/30 bg-rose-500/[0.06]'
-                    : 'border-white/8 bg-[#0D1018]'
-                }`}
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <p className="text-sm font-medium text-white">
-                    <span className="mr-1.5 font-mono text-zinc-400">
-                      {idx + 1}.
-                    </span>
-                    {q.prompt}
-                  </p>
-
-                  {data.personal?.participated &&
-                    (q.is_correct ? (
-                      <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/20 px-2.5 py-0.5 text-xs font-semibold text-emerald-300">
-                        <CheckCircle2 className="h-3.5 w-3.5" />
-                        Correcta
-                      </span>
-                    ) : (
-                      <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-rose-500/20 px-2.5 py-0.5 text-xs font-semibold text-rose-300">
-                        <XCircle className="h-3.5 w-3.5" />
-                        Incorrecta
-                      </span>
-                    ))}
-                </div>
-
-                <div className="mt-2.5 space-y-1 text-xs">
-                  {data.personal?.participated && !q.is_correct && (
-                    <p className="text-rose-300">
-                      Tu respuesta:{' '}
-                      <span className="font-medium">
-                        {q.selected_option_label ?? 'Sin responder'}
-                      </span>
-                    </p>
-                  )}
-                  <p className="text-emerald-300">
-                    Respuesta correcta:{' '}
-                    <span className="font-semibold">
-                      {q.correct_option_label}
-                    </span>
-                  </p>
-                </div>
-              </div>
+                review={q}
+                index={idx}
+                participated={Boolean(data.personal?.participated)}
+              />
             ))}
           </div>
         </section>
@@ -231,8 +203,8 @@ export function QuizResultsDashboard({
                           isProjector ? 'text-base' : 'text-sm'
                         }`}
                       >
-                        {entry.correct_count}/{entry.total_questions} (
-                        {entry.score_percentage}%)
+                        {formatPoints(entry.earned_points)}/
+                        {entry.total_questions} ({entry.score_percentage}%)
                       </p>
                       <p className="font-mono text-xs text-zinc-400">
                         {formatElapsedMs(entry.elapsed_ms)}
@@ -289,16 +261,15 @@ export function QuizResultsDashboard({
             </div>
           </div>
 
-          {/* Resumen visual global de aciertos vs errores */}
+          {/* Resumen visual global ponderado por puntaje parcial */}
           <div className="rounded-xl border border-white/8 bg-[#0C0E16] p-4">
             <div className="flex items-center justify-between text-xs font-medium">
               <span className="text-emerald-300">
-                Aciertos: {data.group_correct_percentage}% (
-                {data.group_total_correct})
+                Acierto grupal: {data.group_correct_percentage}% (
+                {formatPoints(data.group_total_earned_points)} pts)
               </span>
               <span className="text-rose-300">
-                Errores: {data.group_incorrect_percentage}% (
-                {data.group_total_incorrect})
+                Margen de error: {data.group_incorrect_percentage}%
               </span>
             </div>
 
@@ -314,7 +285,8 @@ export function QuizResultsDashboard({
             </div>
 
             <p className="mt-2 text-[11px] text-zinc-500">
-              Ponderación global sobre todas las respuestas enviadas por el grupo.
+              Ponderación global incluyendo créditos parciales sobre{' '}
+              {data.group_total_possible_points} puntos posibles del grupo.
             </p>
           </div>
         </section>
@@ -346,7 +318,13 @@ export function QuizResultsDashboard({
                 className="rounded-xl border border-white/8 bg-[#0C0E16] p-4"
               >
                 <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-start">
-                  <div>
+                  <div className="min-w-0">
+                    <div className="mb-1 flex flex-wrap items-center gap-2">
+                      <QuestionTypeBadge type={qb.question_type} compact />
+                      <span className="font-mono text-[11px] text-zinc-400">
+                        Promedio: {qb.average_score_percentage}%
+                      </span>
+                    </div>
                     <p
                       className={`font-medium text-white ${
                         isProjector ? 'text-base' : 'text-sm'
@@ -357,29 +335,36 @@ export function QuizResultsDashboard({
                       </span>
                       {qb.prompt}
                     </p>
-                    <p className="mt-1 flex items-center gap-1.5 text-xs text-emerald-300">
-                      <Award className="h-3.5 w-3.5 shrink-0" />
-                      Respuesta correcta:{' '}
-                      <span className="font-semibold">
-                        {qb.correct_option_label}
-                      </span>
-                    </p>
+                    <GroupCorrectAnswerPreview
+                      stat={qb}
+                      isProjector={isProjector}
+                    />
                   </div>
 
-                  <div className="flex shrink-0 items-center gap-3 font-mono text-xs">
+                  <div className="flex shrink-0 flex-wrap items-center gap-2 font-mono text-xs">
                     <span className="rounded-md bg-emerald-500/15 px-2 py-1 text-emerald-300">
                       {qb.correct_percentage}% ({qb.correct_count} bien)
                     </span>
+                    {qb.partial_count > 0 && (
+                      <span className="rounded-md bg-amber-500/15 px-2 py-1 text-amber-300">
+                        {qb.partial_percentage}% ({qb.partial_count} parcial)
+                      </span>
+                    )}
                     <span className="rounded-md bg-rose-500/15 px-2 py-1 text-rose-300">
                       {qb.incorrect_percentage}% ({qb.incorrect_count} mal)
                     </span>
                   </div>
                 </div>
 
+                {/* Barra de 3 segmentos: verde (perfectas), ámbar (parciales), rojo (incorrectas) */}
                 <div className="mt-3 flex h-2 w-full overflow-hidden rounded-full bg-zinc-800">
                   <div
                     style={{ width: `${qb.correct_percentage}%` }}
                     className="bg-emerald-500 transition-all duration-500"
+                  />
+                  <div
+                    style={{ width: `${qb.partial_percentage}%` }}
+                    className="bg-amber-400 transition-all duration-500"
                   />
                   <div
                     style={{ width: `${qb.incorrect_percentage}%` }}
