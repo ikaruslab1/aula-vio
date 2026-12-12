@@ -1,3 +1,14 @@
+import type {
+  HotspotZone,
+  QuestionReviewDetail,
+  QuizQuestionConfig,
+  QuizQuestionPublicConfig,
+  QuizQuestionType,
+  StoredQuizAnswers,
+} from './quiz-types.ts';
+
+export * from './quiz-types.ts';
+
 export type UserRole = 'student' | 'professor';
 
 export type QuizPhase = 'idle' | 'countdown' | 'active' | 'results';
@@ -93,6 +104,8 @@ export interface QuizQuestionRow {
   id: string;
   quiz_id: string;
   prompt: string;
+  question_type?: QuizQuestionType;
+  config?: QuizQuestionConfig;
   sort_order: number;
 }
 
@@ -111,7 +124,13 @@ export interface QuizOptionPublic {
   sort_order: number;
 }
 
-export interface QuizQuestionPublic extends QuizQuestionRow {
+export interface QuizQuestionPublic {
+  id: string;
+  quiz_id: string;
+  prompt: string;
+  question_type: QuizQuestionType;
+  public_config: QuizQuestionPublicConfig;
+  sort_order: number;
   options: QuizOptionPublic[];
 }
 
@@ -132,7 +151,9 @@ export interface QuizSubmissionRow {
   quiz_id: string;
   session_id: string;
   student_id: string;
-  answers: Record<string, string>; // question_id -> option_id
+  answers: StoredQuizAnswers;
+  earned_points?: number;
+  question_scores?: Record<string, number>;
   correct_count: number;
   total_questions: number;
   score_percentage: number;
@@ -221,6 +242,7 @@ export interface LeaderboardEntry {
   student_id: string;
   student_name: string;
   group_code: string;
+  earned_points: number;
   correct_count: number;
   total_questions: number;
   score_percentage: number;
@@ -229,30 +251,40 @@ export interface LeaderboardEntry {
 
 export interface QuestionBreakdownStat {
   question_id: string;
+  question_type: QuizQuestionType;
   prompt: string;
   sort_order: number;
   correct_option_id: string;
   correct_option_label: string;
+  correct_summary: string;
+  hotspot_preview: { image_url: string; zone: HotspotZone } | null;
   correct_count: number;
+  partial_count: number;
   incorrect_count: number;
   correct_percentage: number;
+  partial_percentage: number;
   incorrect_percentage: number;
+  average_score_percentage: number;
 }
 
 export interface PersonalQuestionReview {
   question_id: string;
+  question_type: QuizQuestionType;
   prompt: string;
   sort_order: number;
+  score: number; // 0..1
   selected_option_id: string | null;
   selected_option_label: string | null;
   correct_option_id: string;
   correct_option_label: string;
   is_correct: boolean;
   options: QuizOptionRow[];
+  review_detail: QuestionReviewDetail;
 }
 
 export interface PersonalQuizSummary {
   participated: boolean;
+  earned_points: number;
   correct_count: number;
   total_questions: number;
   score_percentage: number;
@@ -265,6 +297,8 @@ export interface QuizResultsDashboardData {
   quiz: QuizRow;
   total_submissions: number;
   average_elapsed_ms: number;
+  group_total_earned_points: number;
+  group_total_possible_points: number;
   group_total_correct: number;
   group_total_incorrect: number;
   group_correct_percentage: number;
@@ -287,6 +321,7 @@ export interface StudentReportRow {
   group_code: string;
   quizzes_answered: number;
   average_score_percentage: number;
+  total_earned_points?: number;
   total_correct_answers: number;
   total_questions_answered: number;
   average_elapsed_ms: number;

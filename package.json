@@ -8,7 +8,7 @@
     "start": "next start",
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
-    "test": "node --experimental-strip-types --test scripts/verify-edge-cases.mts",
+    "test": "node --experimental-strip-types --test scripts/verify-edge-cases.mts scripts/verify-quiz-engine.mts",
     "postinstall": "node scripts/copy-pdf-worker.mjs"
   },
   "dependencies": {
