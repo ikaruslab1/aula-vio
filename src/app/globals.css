@@ -248,6 +248,98 @@ body {
   animation: glass-panel-in 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+/* Animaciones de la moneda Nyancoin */
+@keyframes nyancoin-hover-flip {
+  0% {
+    transform: translateY(0) rotateY(0deg) scale(1);
+  }
+  35% {
+    transform: translateY(-4px) rotateY(180deg) scale(1.06);
+  }
+  70% {
+    transform: translateY(-2px) rotateY(360deg) scale(1.03);
+  }
+  100% {
+    transform: translateY(0) rotateY(360deg) scale(1);
+  }
+}
+
+@keyframes nyancoin-pop-bounce {
+  0% {
+    transform: scale(0.55) translateY(8px) rotate(-10deg);
+    opacity: 0;
+  }
+  45% {
+    transform: scale(1.18) translateY(-6px) rotate(6deg);
+    opacity: 1;
+  }
+  72% {
+    transform: scale(0.95) translateY(1px) rotate(-3deg);
+  }
+  100% {
+    transform: scale(1) translateY(0) rotate(0deg);
+    opacity: 1;
+  }
+}
+
+@keyframes nyancoin-spin-slow {
+  0% {
+    transform: rotateY(0deg);
+  }
+  100% {
+    transform: rotateY(360deg);
+  }
+}
+
+@keyframes nyancoin-idle-float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-3px);
+  }
+}
+
+.nyancoin-interactive {
+  transform-origin: center center;
+  will-change: transform;
+}
+
+.nyancoin-interactive [data-part="ear-left"],
+.nyancoin-interactive [data-part="ear-right"] {
+  transform-box: fill-box;
+  transform-origin: 50% 85%;
+  will-change: transform;
+}
+
+.nyancoin-interactive:hover,
+.group:hover .nyancoin-interactive {
+  animation: nyancoin-hover-flip 0.9s cubic-bezier(0.22, 1, 0.36, 1) 1;
+}
+
+.nyancoin-interactive:hover [data-part="ear-left"],
+.group:hover .nyancoin-interactive [data-part="ear-left"] {
+  animation: shiro-ear-wiggle-left 0.85s ease-in-out 1;
+}
+
+.nyancoin-interactive:hover [data-part="ear-right"],
+.group:hover .nyancoin-interactive [data-part="ear-right"] {
+  animation: shiro-ear-wiggle-right 0.85s ease-in-out 1;
+}
+
+.nyancoin-pop {
+  animation: nyancoin-pop-bounce 0.72s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.nyancoin-spin {
+  animation: nyancoin-spin-slow 2.2s linear infinite;
+}
+
+.nyancoin-idle {
+  animation: nyancoin-idle-float 2.6s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .shiro-logo-interactive:hover,
   .group:hover .shiro-logo-interactive,
@@ -255,6 +347,15 @@ body {
   .group:hover .shiro-logo-interactive [data-part="ear-left"],
   .shiro-logo-interactive:hover [data-part="ear-right"],
   .group:hover .shiro-logo-interactive [data-part="ear-right"],
+  .nyancoin-interactive:hover,
+  .group:hover .nyancoin-interactive,
+  .nyancoin-interactive:hover [data-part="ear-left"],
+  .group:hover .nyancoin-interactive [data-part="ear-left"],
+  .nyancoin-interactive:hover [data-part="ear-right"],
+  .group:hover .nyancoin-interactive [data-part="ear-right"],
+  .nyancoin-pop,
+  .nyancoin-spin,
+  .nyancoin-idle,
   .index-fade-up,
   .index-zoom-in,
   .tab-fade-left,
