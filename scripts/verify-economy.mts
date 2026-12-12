@@ -11,6 +11,12 @@ import {
   buildQuizResultsDashboard,
   fetchSingleQuizFull,
 } from '../src/lib/quiz-queries.ts';
+import {
+  fetchProfessorBalances,
+  fetchProfessorLedgerPage,
+  fetchStudentWalletPage,
+  searchTransferRecipients,
+} from '../src/lib/economy/queries.ts';
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -363,7 +369,37 @@ async function main() {
       '__TEST_ECO_QUIZ__'
     );
 
-    console.log('PASS: Todas las verificaciones SQL y RPC de economía pasaron en vivo.');
+    // 10. Verificar helpers de API (wallet + paginación cursor + recipients sin account_number + panel docente)
+    const walletPage1 = await fetchStudentWalletPage(supabase, studentAId, { limit: 2 });
+    assert.ok(walletPage1.balance > 0);
+    assert.equal(walletPage1.totals.quiz_earned, 18);
+    assert.ok(walletPage1.transactions.length === 2);
+    assert.ok(walletPage1.next_cursor, 'Debe haber segunda página con limit=2');
+
+    const walletPage2 = await fetchStudentWalletPage(supabase, studentAId, {
+      limit: 2,
+      cursor: walletPage1.next_cursor,
+    });
+    const page1Ids = new Set(walletPage1.transactions.map((t) => t.id));
+    for (const tx of walletPage2.transactions) {
+      assert.equal(page1Ids.has(tx.id), false, 'Cursor compuesto no debe duplicar filas');
+    }
+
+    const recipients = await searchTransferRecipients(supabase, studentAId, 'Economia Dos');
+    assert.equal(recipients.length, 1);
+    assert.equal(recipients[0].id, studentBId);
+    assert.equal(recipients[0].group_code, 'TEST_ECO');
+    assert.equal('account_number' in recipients[0], false, 'Recipients nunca debe exponer account_number');
+
+    const profBalances = await fetchProfessorBalances(supabase, { group: 'TEST_ECO' });
+    assert.equal(profBalances.students.length, 2);
+    assert.ok(profBalances.groups.includes('TEST_ECO'));
+
+    const profLedger = await fetchProfessorLedgerPage(supabase, { studentId: studentAId, limit: 10 });
+    assert.ok(profLedger.transactions.length >= 3);
+    assert.equal(profLedger.transactions[0].student_id, studentAId);
+
+    console.log('PASS: Todas las verificaciones SQL, RPC y API de economía pasaron en vivo.');
   } finally {
     if (subjectId) {
       await supabase.from('subjects').delete().eq('id', subjectId);

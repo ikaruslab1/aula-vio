@@ -12,6 +12,7 @@ export async function middleware(request: NextRequest) {
   const isProtectedPage =
     pathname.startsWith('/materias') ||
     pathname.startsWith('/sesiones') ||
+    pathname.startsWith('/banco') ||
     isProfessorRoute;
 
   if (isProfessorApi) {
@@ -55,6 +56,7 @@ export const config = {
   matcher: [
     '/materias/:path*',
     '/sesiones/:path*',
+    '/banco/:path*',
     '/profesor/:path*',
     '/api/profesor/:path*',
   ],
