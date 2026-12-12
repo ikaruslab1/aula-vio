@@ -7,143 +7,22 @@ import {
   type QuestionBreakdownStat,
   type QuizFull,
   type QuizOptionRow,
-  type QuizPublic,
   type QuizQuestionRow,
   type QuizResultsDashboardData,
   type QuizRow,
   type QuizSubmissionRow,
   type UserRow,
 } from '../types/database.ts';
+import {
+  buildCorrectAnswerSummary,
+  buildPersonalQuestionReview,
+  gradeQuestion,
+  toPublicQuiz,
+  validateQuizPayload,
+  type ValidatedQuestionInput,
+} from './quiz-engine/index.ts';
 
-export interface ValidatedQuestionInput {
-  prompt: string;
-  options: Array<{
-    label: string;
-    is_correct: boolean;
-  }>;
-}
-
-export function validateQuizPayload(body: {
-  title?: unknown;
-  after_slide_index?: unknown;
-  time_limit_seconds?: unknown;
-  sort_order?: unknown;
-  questions?: unknown;
-}):
-  | {
-      valid: true;
-      title: string;
-      after_slide_index: number;
-      time_limit_seconds: number;
-      sort_order: number;
-      questions: ValidatedQuestionInput[];
-    }
-  | { valid: false; error: string } {
-  const title = typeof body.title === 'string' ? body.title.trim() : '';
-  const afterSlideIndex = Number(body.after_slide_index);
-  const timeLimitSeconds = Number(body.time_limit_seconds);
-  const sortOrder =
-    body.sort_order !== undefined ? Number(body.sort_order) || 0 : 0;
-
-  if (!title) {
-    return { valid: false, error: 'El título del quiz es obligatorio.' };
-  }
-
-  if (!Number.isInteger(afterSlideIndex) || afterSlideIndex < 1) {
-    return {
-      valid: false,
-      error: 'La diapositiva de ubicación debe ser un número entero mayor o igual a 1.',
-    };
-  }
-
-  if (
-    !Number.isInteger(timeLimitSeconds) ||
-    timeLimitSeconds < 5 ||
-    timeLimitSeconds > 3600
-  ) {
-    return {
-      valid: false,
-      error: 'El tiempo límite global debe estar entre 5 y 3600 segundos.',
-    };
-  }
-
-  if (!Array.isArray(body.questions) || body.questions.length < 1) {
-    return {
-      valid: false,
-      error: 'El quiz debe tener al menos una pregunta.',
-    };
-  }
-
-  const questions: ValidatedQuestionInput[] = [];
-
-  for (let i = 0; i < body.questions.length; i++) {
-    const rawQ = body.questions[i] as {
-      prompt?: unknown;
-      options?: unknown;
-    } | null;
-
-    const prompt =
-      rawQ && typeof rawQ.prompt === 'string' ? rawQ.prompt.trim() : '';
-    if (!prompt) {
-      return {
-        valid: false,
-        error: `La pregunta #${i + 1} requiere un enunciado.`,
-      };
-    }
-
-    if (!rawQ || !Array.isArray(rawQ.options) || rawQ.options.length < 2) {
-      return {
-        valid: false,
-        error: `La pregunta #${i + 1} debe tener al menos 2 opciones de respuesta.`,
-      };
-    }
-
-    const cleanOptions: Array<{ label: string; is_correct: boolean }> = [];
-    let correctCount = 0;
-
-    for (let j = 0; j < rawQ.options.length; j++) {
-      const rawOpt = rawQ.options[j] as {
-        label?: unknown;
-        is_correct?: unknown;
-      } | null;
-      const label =
-        rawOpt && typeof rawOpt.label === 'string' ? rawOpt.label.trim() : '';
-
-      if (!label) {
-        return {
-          valid: false,
-          error: `La opción #${j + 1} de la pregunta #${i + 1} no puede estar vacía.`,
-        };
-      }
-
-      const isCorrect = Boolean(rawOpt?.is_correct);
-      if (isCorrect) correctCount += 1;
-
-      cleanOptions.push({
-        label,
-        is_correct: isCorrect,
-      });
-    }
-
-    if (correctCount !== 1) {
-      return {
-        valid: false,
-        error: `La pregunta #${i + 1} debe tener exactamente 1 opción marcada como correcta.`,
-      };
-    }
-
-    questions.push({ prompt, options: cleanOptions });
-  }
-
-  return {
-    valid: true,
-    title,
-    after_slide_index: afterSlideIndex,
-    time_limit_seconds: timeLimitSeconds,
-    sort_order: sortOrder,
-    questions,
-  };
-}
+export { toPublicQuiz, validateQuizPayload, type ValidatedQuestionInput };
 
 interface QuizQuestionEmbedded extends QuizQuestionRow {
   quiz_options?: QuizOptionRow[] | null;
@@ -164,6 +43,8 @@ function mapEmbeddedQuizToFull(raw: QuizFullEmbedded): QuizFull {
       );
       return {
         ...qBase,
+        question_type: qBase.question_type ?? 'single_choice',
+        config: qBase.config ?? {},
         options,
       };
     });
@@ -210,40 +91,20 @@ export async function fetchSingleQuizFull(
   return mapEmbeddedQuizToFull(quiz);
 }
 
-/**
- * Elimina el campo `is_correct` para entregar preguntas activas al estudiante de forma segura.
- */
-export function toPublicQuiz(quiz: QuizFull): QuizPublic {
-  return {
-    id: quiz.id,
-    session_id: quiz.session_id,
-    after_slide_index: quiz.after_slide_index,
-    title: quiz.title,
-    time_limit_seconds: quiz.time_limit_seconds,
-    sort_order: quiz.sort_order,
-    was_triggered: quiz.was_triggered,
-    created_at: quiz.created_at,
-    questions: quiz.questions.map((q) => ({
-      id: q.id,
-      quiz_id: q.quiz_id,
-      prompt: q.prompt,
-      sort_order: q.sort_order,
-      options: q.options.map((opt) => ({
-        id: opt.id,
-        question_id: opt.question_id,
-        label: opt.label,
-        sort_order: opt.sort_order,
-      })),
-    })),
-  };
+function resolveSubmissionEarnedPoints(sub: QuizSubmissionRow): number {
+  const raw =
+    sub.earned_points !== undefined && sub.earned_points !== null
+      ? Number(sub.earned_points)
+      : Number(sub.correct_count);
+  return Number.isFinite(raw) ? Math.round(raw * 100) / 100 : 0;
 }
 
 /**
  * Construye todas las métricas del Dashboard Post-Quiz y Modo Repaso:
- * - Resultado personal (si `studentId` está presente)
- * - Top 3 (mayor puntaje primero y desempate por menor `elapsed_ms`)
+ * - Resultado personal (si `studentId` está presente) con detalle por tipo y puntaje parcial
+ * - Top 3 (mayor `earned_points` primero y desempate por menor `elapsed_ms`)
  * - Tiempo promedio del grupo
- * - Ponderación grupal de aciertos vs. errores (resumen global + desglose por pregunta)
+ * - Ponderación grupal (puntos obtenidos vs. posibles + desglose perfecto/parcial/incorrecto por pregunta)
  */
 export async function buildQuizResultsDashboard(params: {
   supabase: SupabaseClient;
@@ -267,12 +128,19 @@ export async function buildQuizResultsDashboard(params: {
       '*, users(id, first_name, paternal_surname, maternal_surname, group_code)'
     )
     .eq('quiz_id', quiz.id)
-    .order('correct_count', { ascending: false })
+    .order('earned_points', { ascending: false })
     .order('elapsed_ms', { ascending: true })
     .order('submitted_at', { ascending: true })
     .returns<SubmissionWithUser[]>();
 
-  const submissions = submissionsData ?? [];
+  const submissions = [...(submissionsData ?? [])].sort((a, b) => {
+    const ptsDiff =
+      resolveSubmissionEarnedPoints(b) - resolveSubmissionEarnedPoints(a);
+    if (Math.abs(ptsDiff) > 1e-6) return ptsDiff;
+    if (a.elapsed_ms !== b.elapsed_ms) return a.elapsed_ms - b.elapsed_ms;
+    return a.submitted_at.localeCompare(b.submitted_at);
+  });
+
   const totalSubmissions = submissions.length;
 
   // Hidratar nombres de estudiantes para el Top 3 directamente desde el JOIN
@@ -284,6 +152,7 @@ export async function buildQuizResultsDashboard(params: {
       student_id: sub.student_id,
       student_name: u ? formatFullName(u) : 'Estudiante',
       group_code: u?.group_code ?? '—',
+      earned_points: resolveSubmissionEarnedPoints(sub),
       correct_count: sub.correct_count,
       total_questions: sub.total_questions,
       score_percentage: Number(sub.score_percentage),
@@ -299,53 +168,84 @@ export async function buildQuizResultsDashboard(params: {
         )
       : 0;
 
+  let groupTotalEarnedPoints = 0;
   let groupTotalCorrect = 0;
   let groupTotalIncorrect = 0;
 
   const questionBreakdown: QuestionBreakdownStat[] = quiz.questions.map((q) => {
-    const correctOpt = q.options.find((o) => o.is_correct) ?? q.options[0];
+    const qType = q.question_type ?? 'single_choice';
+    const correctOpt =
+      qType === 'single_choice'
+        ? q.options.find((o) => o.is_correct) ?? q.options[0]
+        : undefined;
+    const summaryData = buildCorrectAnswerSummary(q);
+
     let qCorrect = 0;
+    let qPartial = 0;
     let qIncorrect = 0;
+    let qScoreSum = 0;
 
     for (const sub of submissions) {
-      const chosenId = sub.answers?.[q.id];
-      if (chosenId && correctOpt && chosenId === correctOpt.id) {
+      const storedScore = sub.question_scores?.[q.id];
+      const score =
+        typeof storedScore === 'number' && Number.isFinite(storedScore)
+          ? Math.min(1, Math.max(0, storedScore))
+          : gradeQuestion(q, sub.answers?.[q.id]).score;
+
+      qScoreSum += score;
+      if (score >= 1) {
         qCorrect += 1;
+      } else if (score > 0) {
+        qPartial += 1;
       } else {
         qIncorrect += 1;
       }
     }
 
+    groupTotalEarnedPoints += qScoreSum;
     groupTotalCorrect += qCorrect;
-    groupTotalIncorrect += qIncorrect;
+    groupTotalIncorrect += qIncorrect + qPartial;
 
-    const qTotal = qCorrect + qIncorrect;
+    const qTotal = qCorrect + qPartial + qIncorrect;
     const correctPct =
       qTotal > 0 ? Math.round((qCorrect / qTotal) * 1000) / 10 : 0;
+    const partialPct =
+      qTotal > 0 ? Math.round((qPartial / qTotal) * 1000) / 10 : 0;
     const incorrectPct =
-      qTotal > 0 ? Math.round((qIncorrect / qTotal) * 1000) / 10 : 0;
+      qTotal > 0
+        ? Math.max(0, Math.round((100 - correctPct - partialPct) * 10) / 10)
+        : 0;
+    const avgScorePct =
+      qTotal > 0 ? Math.round((qScoreSum / qTotal) * 1000) / 10 : 0;
 
     return {
       question_id: q.id,
+      question_type: qType,
       prompt: q.prompt,
       sort_order: q.sort_order,
       correct_option_id: correctOpt?.id ?? '',
-      correct_option_label: correctOpt?.label ?? '',
+      correct_option_label: correctOpt?.label ?? summaryData.summary,
+      correct_summary: summaryData.summary,
+      hotspot_preview: summaryData.hotspot_preview,
       correct_count: qCorrect,
+      partial_count: qPartial,
       incorrect_count: qIncorrect,
       correct_percentage: correctPct,
+      partial_percentage: partialPct,
       incorrect_percentage: incorrectPct,
+      average_score_percentage: avgScorePct,
     };
   });
 
-  const groupGrandTotal = groupTotalCorrect + groupTotalIncorrect;
+  const groupTotalPossiblePoints = totalSubmissions * quiz.questions.length;
+  const roundedEarned = Math.round(groupTotalEarnedPoints * 100) / 100;
   const groupCorrectPct =
-    groupGrandTotal > 0
-      ? Math.round((groupTotalCorrect / groupGrandTotal) * 1000) / 10
+    groupTotalPossiblePoints > 0
+      ? Math.round((roundedEarned / groupTotalPossiblePoints) * 1000) / 10
       : 0;
   const groupIncorrectPct =
-    groupGrandTotal > 0
-      ? Math.round((groupTotalIncorrect / groupGrandTotal) * 1000) / 10
+    groupTotalPossiblePoints > 0
+      ? Math.max(0, Math.round((100 - groupCorrectPct) * 10) / 10)
       : 0;
 
   let personal: PersonalQuizSummary | null = null;
@@ -353,31 +253,17 @@ export async function buildQuizResultsDashboard(params: {
     const ownSub = submissions.find((s) => s.student_id === studentId) ?? null;
 
     const personalQuestions: PersonalQuestionReview[] = quiz.questions.map(
-      (q) => {
-        const correctOpt = q.options.find((o) => o.is_correct) ?? q.options[0];
-        const selectedOptionId = ownSub?.answers?.[q.id] ?? null;
-        const selectedOpt = selectedOptionId
-          ? q.options.find((o) => o.id === selectedOptionId) ?? null
-          : null;
-
-        return {
-          question_id: q.id,
-          prompt: q.prompt,
-          sort_order: q.sort_order,
-          selected_option_id: selectedOptionId,
-          selected_option_label: selectedOpt?.label ?? null,
-          correct_option_id: correctOpt?.id ?? '',
-          correct_option_label: correctOpt?.label ?? '',
-          is_correct: Boolean(
-            selectedOptionId && correctOpt && selectedOptionId === correctOpt.id
-          ),
-          options: q.options,
-        };
-      }
+      (q) =>
+        buildPersonalQuestionReview(
+          q,
+          ownSub?.answers?.[q.id],
+          ownSub?.question_scores?.[q.id]
+        )
     );
 
     personal = {
       participated: Boolean(ownSub),
+      earned_points: ownSub ? resolveSubmissionEarnedPoints(ownSub) : 0,
       correct_count: ownSub?.correct_count ?? 0,
       total_questions: quiz.questions.length,
       score_percentage: ownSub ? Number(ownSub.score_percentage) : 0,
@@ -400,6 +286,8 @@ export async function buildQuizResultsDashboard(params: {
     },
     total_submissions: totalSubmissions,
     average_elapsed_ms: averageElapsedMs,
+    group_total_earned_points: roundedEarned,
+    group_total_possible_points: groupTotalPossiblePoints,
     group_total_correct: groupTotalCorrect,
     group_total_incorrect: groupTotalIncorrect,
     group_correct_percentage: groupCorrectPct,

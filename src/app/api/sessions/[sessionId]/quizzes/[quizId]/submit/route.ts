@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { requireApiAuth } from '@/lib/auth';
+import { gradeQuizSubmission } from '@/lib/quiz-engine';
 import { fetchSingleQuizFull } from '@/lib/quiz-queries';
 import {
   broadcastToSessionStaffChannel,
@@ -35,13 +36,6 @@ export async function POST(request: Request, context: RouteContext) {
       body.answers && typeof body.answers === 'object' && !Array.isArray(body.answers)
         ? (body.answers as Record<string, unknown>)
         : {};
-
-    const cleanAnswers: Record<string, string> = {};
-    for (const [qId, optId] of Object.entries(rawAnswers)) {
-      if (typeof qId === 'string' && typeof optId === 'string' && optId) {
-        cleanAnswers[qId] = optId;
-      }
-    }
 
     const supabase = createServiceSupabaseClient();
 
@@ -116,23 +110,7 @@ export async function POST(request: Request, context: RouteContext) {
       );
     }
 
-    let correctCount = 0;
-    const totalQuestions = fullQuiz.questions.length;
-
-    for (const q of fullQuiz.questions) {
-      const correctOption = q.options.find((opt) => opt.is_correct);
-      const selectedOptionId = cleanAnswers[q.id];
-      if (
-        correctOption &&
-        selectedOptionId &&
-        selectedOptionId === correctOption.id
-      ) {
-        correctCount += 1;
-      }
-    }
-
-    const scorePercentage =
-      Math.round((correctCount / totalQuestions) * 10000) / 100;
+    const graded = gradeQuizSubmission(fullQuiz, rawAnswers);
 
     // elapsed_ms medido desde el inicio efectivo del quiz (quiz_started_at)
     const maxAllowedMs = fullQuiz.time_limit_seconds * 1000 + NETWORK_LATENCY_GRACE_MS;
@@ -157,10 +135,12 @@ export async function POST(request: Request, context: RouteContext) {
         quiz_id: quizId,
         session_id: sessionId,
         student_id: auth.user.id,
-        answers: cleanAnswers,
-        correct_count: correctCount,
-        total_questions: totalQuestions,
-        score_percentage: scorePercentage,
+        answers: graded.cleanAnswers,
+        question_scores: graded.questionScores,
+        earned_points: graded.earnedPoints,
+        correct_count: graded.correctCount,
+        total_questions: graded.totalQuestions,
+        score_percentage: graded.scorePercentage,
         elapsed_ms: elapsedMs,
       })
       .select('*')

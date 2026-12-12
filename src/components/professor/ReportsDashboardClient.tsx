@@ -18,6 +18,7 @@ import {
   type NavSubjectSummary,
 } from '@/components/navigation/DashboardBranchedNav';
 import { useAuthTransition } from '@/components/transitions/AuthTransitionProvider';
+import { formatPoints } from '@/lib/quiz-engine/shuffle';
 import { formatElapsedMs } from '@/lib/timezone';
 import {
   formatFullName,
@@ -454,7 +455,7 @@ export function ReportsDashboardClient({
                       Puntaje promedio
                     </th>
                     <th className="px-4 py-3.5 text-center font-semibold">
-                      Aciertos totales
+                      Puntos totales
                     </th>
                     <th className="px-4 py-3.5 text-center font-semibold">
                       Tiempo promedio
@@ -517,8 +518,10 @@ export function ReportsDashboardClient({
                           )}
                         </td>
                         <td className="whitespace-nowrap px-4 py-3.5 text-center font-mono text-xs text-neutral-800">
-                          {row.total_correct_answers} /{' '}
-                          {row.total_questions_answered}
+                          {formatPoints(
+                            row.total_earned_points ?? row.total_correct_answers
+                          )}{' '}
+                          / {row.total_questions_answered}
                         </td>
                         <td className="whitespace-nowrap px-4 py-3.5 text-center font-mono text-xs text-neutral-600">
                           {row.quizzes_answered > 0

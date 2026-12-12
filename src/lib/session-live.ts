@@ -15,6 +15,7 @@ import {
   type HandRaiseRow,
   type HandRaiseWithStudent,
   type QuizPublic,
+  type QuizQuestionType,
   type QuizResultsDashboardData,
   type QuizRow,
   type SessionMessageRow,
@@ -29,6 +30,7 @@ import {
 
 export interface QuizMetaWithCount extends QuizRow {
   questions_count: number;
+  question_types: QuizQuestionType[];
 }
 
 export interface LiveSessionSnapshot {
@@ -46,7 +48,7 @@ export interface LiveSessionSnapshot {
 }
 
 interface QuizWithQuestionIdsRow extends QuizRow {
-  quiz_questions?: Array<{ id: string }> | null;
+  quiz_questions?: Array<{ id: string; question_type?: QuizQuestionType }> | null;
 }
 
 type EmbeddedMessageUser = Pick<
@@ -239,9 +241,15 @@ export async function fetchActiveHandRaisesFIFO(
 function mapQuizzesMeta(rows: QuizWithQuestionIdsRow[]): QuizMetaWithCount[] {
   return rows.map((raw) => {
     const { quiz_questions, ...quizBase } = raw;
+    const types = Array.from(
+      new Set(
+        (quiz_questions ?? []).map((q) => q.question_type ?? 'single_choice')
+      )
+    );
     return {
       ...quizBase,
       questions_count: quiz_questions?.length ?? 0,
+      question_types: types,
     };
   });
 }
@@ -284,7 +292,10 @@ async function resolveActiveQuizSnapshotPart(params: {
     };
   }
 
-  const activeQuizPublic = toPublicQuiz(fullActiveQuiz);
+  const activeQuizPublic = toPublicQuiz(
+    fullActiveQuiz,
+    `${fullActiveQuiz.id}:${session.quiz_started_at ?? ''}`
+  );
   const hasSubmittedActiveQuiz = participatedQuizIds.includes(fullActiveQuiz.id);
   const submittedCount = countRes.count ?? 0;
 
@@ -335,7 +346,7 @@ export async function buildLiveSessionSnapshot(params: {
       .returns<SessionResourceRow[]>(),
     supabase
       .from('quizzes')
-      .select('*, quiz_questions(id)')
+      .select('*, quiz_questions(id, question_type)')
       .eq('session_id', reconciledSession.id)
       .order('after_slide_index', { ascending: true })
       .order('sort_order', { ascending: true })
@@ -371,7 +382,10 @@ export async function buildLiveSessionSnapshot(params: {
 
   if (activeQuizMeta && activeQuizMeta[0]) {
     const [fullActiveQuiz, countRes] = activeQuizMeta;
-    activeQuizPublic = toPublicQuiz(fullActiveQuiz);
+    activeQuizPublic = toPublicQuiz(
+      fullActiveQuiz,
+      `${fullActiveQuiz.id}:${reconciledSession.quiz_started_at ?? ''}`
+    );
     hasSubmittedActiveQuiz = participatedQuizIds.includes(fullActiveQuiz.id);
     submittedCount = countRes.count ?? 0;
 
@@ -442,7 +456,7 @@ export async function loadLiveSessionPageBootstrap(params: {
       .returns<SessionResourceRow[]>(),
     supabase
       .from('quizzes')
-      .select('*, quiz_questions(id)')
+      .select('*, quiz_questions(id, question_type)')
       .eq('session_id', sessionId)
       .order('after_slide_index', { ascending: true })
       .order('sort_order', { ascending: true })

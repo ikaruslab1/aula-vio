@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { formatPoints } from './quiz-engine/shuffle.ts';
 import {
   formatFullName,
   type QuizSubmissionRow,
@@ -87,6 +88,7 @@ export async function computeStudentReports(
       group_code: st.group_code,
       quizzes_answered: 0,
       average_score_percentage: 0,
+      total_earned_points: 0,
       total_correct_answers: 0,
       total_questions_answered: 0,
       average_elapsed_ms: 0,
@@ -100,7 +102,7 @@ export async function computeStudentReports(
   let subsQuery = supabase
     .from('quiz_submissions')
     .select(
-      'student_id, session_id, correct_count, total_questions, score_percentage, elapsed_ms'
+      'student_id, session_id, earned_points, correct_count, total_questions, score_percentage, elapsed_ms'
     )
     .in('student_id', studentIds);
 
@@ -129,6 +131,7 @@ export async function computeStudentReports(
           QuizSubmissionRow,
           | 'student_id'
           | 'session_id'
+          | 'earned_points'
           | 'correct_count'
           | 'total_questions'
           | 'score_percentage'
@@ -145,6 +148,7 @@ export async function computeStudentReports(
   const subsByStudent = new Map<
     string,
     Array<{
+      earned_points?: number;
       correct_count: number;
       total_questions: number;
       score_percentage: number;
@@ -187,6 +191,13 @@ export async function computeStudentReports(
           ) / 100
         : 0;
 
+    const totalEarnedPoints =
+      Math.round(
+        subs.reduce(
+          (acc, s) => acc + Number(s.earned_points ?? s.correct_count),
+          0
+        ) * 100
+      ) / 100;
     const totalCorrect = subs.reduce((acc, s) => acc + s.correct_count, 0);
     const totalQuestions = subs.reduce((acc, s) => acc + s.total_questions, 0);
     const avgElapsedMs =
@@ -206,6 +217,7 @@ export async function computeStudentReports(
       group_code: st.group_code,
       quizzes_answered: quizzesAnswered,
       average_score_percentage: avgScore,
+      total_earned_points: totalEarnedPoints,
       total_correct_answers: totalCorrect,
       total_questions_answered: totalQuestions,
       average_elapsed_ms: avgElapsedMs,
@@ -253,6 +265,9 @@ export function serializeReportsToCsvUtf8Bom(rows: StudentReportRow[]): string {
         ? (row.average_elapsed_ms / 1000).toFixed(2)
         : '0.00';
 
+    const earnedPoints =
+      row.total_earned_points ?? row.total_correct_answers;
+
     lines.push(
       [
         row.account_number,
@@ -262,7 +277,7 @@ export function serializeReportsToCsvUtf8Bom(rows: StudentReportRow[]): string {
         row.group_code,
         row.quizzes_answered,
         row.average_score_percentage.toFixed(2),
-        row.total_correct_answers,
+        formatPoints(earnedPoints),
         row.total_questions_answered,
         avgSeconds,
         row.chat_participations,

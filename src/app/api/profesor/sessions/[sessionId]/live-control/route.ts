@@ -206,7 +206,10 @@ export async function POST(request: Request, context: RouteContext) {
 
       const fullQuiz = await fetchSingleQuizFull(supabase, quiz.id);
       if (fullQuiz) {
-        activeQuizPublic = toPublicQuiz(fullQuiz);
+        activeQuizPublic = toPublicQuiz(
+          fullQuiz,
+          `${fullQuiz.id}:${data.quiz_started_at ?? ''}`
+        );
       }
 
       updatedSession = data;

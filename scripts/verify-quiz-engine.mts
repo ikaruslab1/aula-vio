@@ -624,3 +624,49 @@ test('gradeQuestion y gradeQuizSubmission: puntaje parcial, anti-trampa, palabra
     assert.equal(review.review_detail.question_type, q.question_type);
   }
 });
+
+import { serializeReportsToCsvUtf8Bom } from '../src/lib/reports.ts';
+import {
+  toPublicQuiz as queriesToPublicQuiz,
+  validateQuizPayload as queriesValidateQuizPayload,
+} from '../src/lib/quiz-queries.ts';
+
+test('quiz-queries re-exporta motor multi-tipo y CSV exporta puntajes parciales limpios', () => {
+  const checked = queriesValidateQuizPayload({
+    title: 'Quiz mixto rápido',
+    after_slide_index: 1,
+    time_limit_seconds: 30,
+    questions: [
+      {
+        prompt: 'Afirmación verdadera',
+        question_type: 'true_false',
+        config: { correct_value: true },
+      },
+    ],
+  });
+  assert.equal(checked.valid, true);
+
+  const pub = queriesToPublicQuiz(buildNineTypeQuizFixture(), 'seed-reexport');
+  assert.equal(pub.questions.length, 10);
+
+  const csv = serializeReportsToCsvUtf8Bom([
+    {
+      student_id: 's1',
+      account_number: '319000001',
+      first_name: 'Ana',
+      paternal_surname: 'López',
+      maternal_surname: 'Ruiz',
+      full_name: 'Ana López Ruiz',
+      group_code: '1501',
+      quizzes_answered: 2,
+      average_score_percentage: 87.5,
+      total_earned_points: 8.75,
+      total_correct_answers: 7,
+      total_questions_answered: 10,
+      average_elapsed_ms: 12000,
+      chat_participations: 1,
+      hand_raises_count: 0,
+    },
+  ]);
+  assert.match(csv, /,8\.75,10,/);
+});
