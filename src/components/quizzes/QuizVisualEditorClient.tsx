@@ -8,7 +8,6 @@ import {
   ArrowLeft,
   ArrowUp,
   Check,
-  CheckCircle2,
   Clock,
   ListChecks,
   Loader2,
@@ -19,9 +18,26 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import {
+  createEmptyDraftQuestion,
+  draftQuestionFromFull,
+  hasDraftQuestionContent,
+  QuestionConfigEditor,
+  serializeDraftQuestion,
+  type DraftQuestion,
+} from '@/components/quizzes/editors/QuestionConfigEditor';
+import {
+  QuestionTypeBadge,
+  QuestionTypeSelector,
+} from '@/components/quizzes/editors/QuestionTypeSelector';
 import { SlideThumbnail } from '@/components/slides/SlideThumbnail';
 import { getSubjectAccentStyle } from '@/lib/theme';
-import type { QuizFull, SessionRow, SubjectRow } from '@/types/database';
+import type {
+  QuizFull,
+  QuizQuestionType,
+  SessionRow,
+  SubjectRow,
+} from '@/types/database';
 
 interface QuizVisualEditorClientProps {
   subject: SubjectRow;
@@ -29,36 +45,7 @@ interface QuizVisualEditorClientProps {
   initialQuizzes: QuizFull[];
 }
 
-interface DraftOption {
-  uid: string;
-  label: string;
-  is_correct: boolean;
-}
-
-interface DraftQuestion {
-  uid: string;
-  prompt: string;
-  options: DraftOption[];
-}
-
 const TIME_PRESETS = [30, 45, 60, 90, 120, 180] as const;
-
-function makeUid(): string {
-  return Math.random().toString(36).slice(2, 10);
-}
-
-function createEmptyQuestion(): DraftQuestion {
-  return {
-    uid: makeUid(),
-    prompt: '',
-    options: [
-      { uid: makeUid(), label: '', is_correct: true },
-      { uid: makeUid(), label: '', is_correct: false },
-      { uid: makeUid(), label: '', is_correct: false },
-      { uid: makeUid(), label: '', is_correct: false },
-    ],
-  };
-}
 
 export function QuizVisualEditorClient({
   subject,
@@ -74,7 +61,7 @@ export function QuizVisualEditorClient({
   const [afterSlideIndex, setAfterSlideIndex] = useState<number>(1);
   const [timeLimitSeconds, setTimeLimitSeconds] = useState<number>(60);
   const [questions, setQuestions] = useState<DraftQuestion[]>([
-    createEmptyQuestion(),
+    createEmptyDraftQuestion(),
   ]);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -108,7 +95,7 @@ export function QuizVisualEditorClient({
     );
     setAfterSlideIndex(slideNumber);
     setTimeLimitSeconds(60);
-    setQuestions([createEmptyQuestion()]);
+    setQuestions([createEmptyDraftQuestion()]);
     setFormError(null);
     setEditorOpen(true);
   }
@@ -120,23 +107,15 @@ export function QuizVisualEditorClient({
     setTimeLimitSeconds(quiz.time_limit_seconds);
     setQuestions(
       quiz.questions.length > 0
-        ? quiz.questions.map((q) => ({
-            uid: q.id,
-            prompt: q.prompt,
-            options: q.options.map((opt) => ({
-              uid: opt.id,
-              label: opt.label,
-              is_correct: opt.is_correct,
-            })),
-          }))
-        : [createEmptyQuestion()]
+        ? quiz.questions.map(draftQuestionFromFull)
+        : [createEmptyDraftQuestion()]
     );
     setFormError(null);
     setEditorOpen(true);
   }
 
   function addQuestion() {
-    setQuestions((prev) => [...prev, createEmptyQuestion()]);
+    setQuestions((prev) => [...prev, createEmptyDraftQuestion()]);
   }
 
   function removeQuestion(qIndex: number) {
@@ -156,71 +135,26 @@ export function QuizVisualEditorClient({
     });
   }
 
-  function updateQuestionPrompt(qIndex: number, prompt: string) {
+  function updateQuestion(qIndex: number, nextQ: DraftQuestion) {
     setQuestions((prev) =>
-      prev.map((q, idx) => (idx === qIndex ? { ...q, prompt } : q))
+      prev.map((q, idx) => (idx === qIndex ? nextQ : q))
     );
   }
 
-  function addOptionToQuestion(qIndex: number) {
-    setQuestions((prev) =>
-      prev.map((q, idx) =>
-        idx === qIndex
-          ? {
-              ...q,
-              options: [
-                ...q.options,
-                { uid: makeUid(), label: '', is_correct: false },
-              ],
-            }
-          : q
-      )
-    );
-  }
+  function changeQuestionType(qIndex: number, nextType: QuizQuestionType) {
+    const current = questions[qIndex];
+    if (!current || current.question_type === nextType) return;
 
-  function removeOptionFromQuestion(qIndex: number, optIndex: number) {
-    setQuestions((prev) =>
-      prev.map((q, idx) => {
-        if (idx !== qIndex || q.options.length <= 2) return q;
-        const removedWasCorrect = q.options[optIndex]?.is_correct;
-        const remaining = q.options.filter((_, oIdx) => oIdx !== optIndex);
-        if (removedWasCorrect && remaining.length > 0) {
-          remaining[0] = { ...remaining[0], is_correct: true };
-        }
-        return { ...q, options: remaining };
-      })
-    );
-  }
+    if (hasDraftQuestionContent(current)) {
+      const confirmed = window.confirm(
+        'Cambiar el tipo de pregunta reiniciará las opciones actuales de esta pregunta (conservando su enunciado). ¿Continuar?'
+      );
+      if (!confirmed) return;
+    }
 
-  function updateOptionLabel(qIndex: number, optIndex: number, label: string) {
-    setQuestions((prev) =>
-      prev.map((q, idx) =>
-        idx === qIndex
-          ? {
-              ...q,
-              options: q.options.map((opt, oIdx) =>
-                oIdx === optIndex ? { ...opt, label } : opt
-              ),
-            }
-          : q
-      )
-    );
-  }
-
-  function selectSingleCorrectOption(qIndex: number, optIndex: number) {
-    setQuestions((prev) =>
-      prev.map((q, idx) =>
-        idx === qIndex
-          ? {
-              ...q,
-              options: q.options.map((opt, oIdx) => ({
-                ...opt,
-                is_correct: oIdx === optIndex,
-              })),
-            }
-          : q
-      )
-    );
+    const fresh = createEmptyDraftQuestion(nextType, current.prompt);
+    fresh.uid = current.uid;
+    updateQuestion(qIndex, fresh);
   }
 
   async function handleSaveQuiz(e: FormEvent) {
@@ -245,13 +179,7 @@ export function QuizVisualEditorClient({
           after_slide_index: afterSlideIndex,
           time_limit_seconds: timeLimitSeconds,
           sort_order: existingCountAtSlide,
-          questions: questions.map((q) => ({
-            prompt: q.prompt,
-            options: q.options.map((opt) => ({
-              label: opt.label,
-              is_correct: opt.is_correct,
-            })),
-          })),
+          questions: questions.map(serializeDraftQuestion),
         }),
       });
 
@@ -337,7 +265,7 @@ export function QuizVisualEditorClient({
               {session.title}
             </h1>
             <p className="mt-1 text-sm text-zinc-400">
-              Selecciona cualquier diapositiva de la presentación para insertar, editar o reubicar quizzes interactivos.
+              Selecciona cualquier diapositiva de la presentación para insertar, editar o reubicar quizzes interactivos con 9 tipos de preguntas.
             </p>
           </div>
 
@@ -413,52 +341,69 @@ export function QuizVisualEditorClient({
                   {/* Tarjetas de quizzes anclados después de esta diapositiva */}
                   {hasQuizzes && (
                     <div className="mt-3 space-y-2">
-                      {attachedQuizzes.map((qz) => (
-                        <div
-                          key={qz.id}
-                          className="rounded-xl border border-white/10 bg-[#171B28] p-3"
-                        >
-                          <div className="flex items-start justify-between gap-2">
-                            <div className="min-w-0">
-                              <p className="truncate text-xs font-semibold text-white">
-                                {qz.title}
-                              </p>
-                              <p className="mt-0.5 flex items-center gap-2 font-mono text-[11px] text-zinc-400">
-                                <span>
-                                  {qz.questions.length}{' '}
-                                  {qz.questions.length === 1
-                                    ? 'pregunta'
-                                    : 'preguntas'}
-                                </span>
-                                <span>·</span>
-                                <span className="inline-flex items-center gap-1">
-                                  <Clock className="h-3 w-3" />
-                                  {qz.time_limit_seconds}s
-                                </span>
-                              </p>
+                      {attachedQuizzes.map((qz) => {
+                        const distinctTypes = Array.from(
+                          new Set(
+                            qz.questions.map(
+                              (q) => q.question_type ?? 'single_choice'
+                            )
+                          )
+                        );
+                        return (
+                          <div
+                            key={qz.id}
+                            className="rounded-xl border border-white/10 bg-[#171B28] p-3"
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <p className="truncate text-xs font-semibold text-white">
+                                  {qz.title}
+                                </p>
+                                <p className="mt-0.5 flex items-center gap-2 font-mono text-[11px] text-zinc-400">
+                                  <span>
+                                    {qz.questions.length}{' '}
+                                    {qz.questions.length === 1
+                                      ? 'pregunta'
+                                      : 'preguntas'}
+                                  </span>
+                                  <span>·</span>
+                                  <span className="inline-flex items-center gap-1">
+                                    <Clock className="h-3 w-3" />
+                                    {qz.time_limit_seconds}s
+                                  </span>
+                                </p>
+                              </div>
+
+                              <div className="flex shrink-0 items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => openEditQuiz(qz)}
+                                  className="rounded-lg p-1.5 text-zinc-300 transition hover:bg-white/10 hover:text-white"
+                                  title="Editar o reubicar quiz"
+                                >
+                                  <Pencil className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteQuiz(qz)}
+                                  className="rounded-lg p-1.5 text-zinc-400 transition hover:bg-red-500/15 hover:text-red-300"
+                                  title="Eliminar quiz"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
                             </div>
 
-                            <div className="flex shrink-0 items-center gap-1">
-                              <button
-                                type="button"
-                                onClick={() => openEditQuiz(qz)}
-                                className="rounded-lg p-1.5 text-zinc-300 transition hover:bg-white/10 hover:text-white"
-                                title="Editar o reubicar quiz"
-                              >
-                                <Pencil className="h-3.5 w-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleDeleteQuiz(qz)}
-                                className="rounded-lg p-1.5 text-zinc-400 transition hover:bg-red-500/15 hover:text-red-300"
-                                title="Eliminar quiz"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
-                            </div>
+                            {distinctTypes.length > 0 && (
+                              <div className="mt-2 flex flex-wrap gap-1">
+                                {distinctTypes.map((t) => (
+                                  <QuestionTypeBadge key={t} type={t} compact />
+                                ))}
+                              </div>
+                            )}
                           </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
                 </div>
@@ -484,7 +429,7 @@ export function QuizVisualEditorClient({
           aria-modal="true"
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 backdrop-blur-sm sm:p-6"
         >
-          <div className="flex max-h-[94vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-white/12 bg-[#121520] shadow-2xl">
+          <div className="flex max-h-[94vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-white/12 bg-[#121520] shadow-2xl">
             <div className="flex items-center justify-between border-b border-white/8 px-6 py-4">
               <div>
                 <h2 className="text-lg font-semibold text-white">
@@ -493,7 +438,7 @@ export function QuizVisualEditorClient({
                     : `Nuevo quiz después de diapositiva ${afterSlideIndex}`}
                 </h2>
                 <p className="text-xs text-zinc-400">
-                  Cada pregunta es de opción múltiple con exactamente una respuesta correcta.
+                  Combina libremente los 9 tipos de preguntas; las preguntas compuestas otorgan puntaje parcial automático.
                 </p>
               </div>
               <button
@@ -603,12 +548,18 @@ export function QuizVisualEditorClient({
                 {questions.map((question, qIndex) => (
                   <div
                     key={question.uid}
-                    className="rounded-2xl border border-white/10 bg-[#0D1018] p-4 sm:p-5"
+                    className="space-y-4 rounded-2xl border border-white/10 bg-[#0D1018] p-4 sm:p-5"
                   >
                     <div className="flex items-center justify-between gap-2 border-b border-white/6 pb-3">
-                      <span className="font-mono text-xs font-semibold text-zinc-300">
-                        Pregunta {qIndex + 1} de {questions.length}
-                      </span>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono text-xs font-semibold text-zinc-300">
+                          Pregunta {qIndex + 1} de {questions.length}
+                        </span>
+                        <QuestionTypeBadge
+                          type={question.question_type}
+                          compact
+                        />
+                      </div>
 
                       <div className="flex items-center gap-1">
                         <button
@@ -642,103 +593,36 @@ export function QuizVisualEditorClient({
                       </div>
                     </div>
 
-                    <div className="mt-3.5">
+                    <QuestionTypeSelector
+                      value={question.question_type}
+                      onChange={(nextType) =>
+                        changeQuestionType(qIndex, nextType)
+                      }
+                    />
+
+                    <div>
                       <label className="mb-1.5 block text-xs font-medium text-zinc-300">
-                        Enunciado de la pregunta *
+                        Enunciado / instrucción de la pregunta *
                       </label>
                       <input
                         type="text"
-                        placeholder="Escribe la pregunta clara y concisa..."
+                        placeholder="Escribe la pregunta o instrucción clara y concisa..."
                         value={question.prompt}
                         onChange={(e) =>
-                          updateQuestionPrompt(qIndex, e.target.value)
+                          updateQuestion(qIndex, {
+                            ...question,
+                            prompt: e.target.value,
+                          })
                         }
                         className="w-full rounded-xl border border-white/12 bg-[#151926] px-3.5 py-2.5 text-sm text-white outline-none focus:border-blue-500"
                         required
                       />
                     </div>
 
-                    <div className="mt-4 space-y-2.5">
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs font-medium text-zinc-400">
-                          Opciones de respuesta (marca el círculo de la única respuesta correcta)
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => addOptionToQuestion(qIndex)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#171B28] px-2.5 py-1 text-xs font-medium text-zinc-300 transition hover:bg-white/10"
-                        >
-                          <Plus className="h-3 w-3" />
-                          Agregar opción
-                        </button>
-                      </div>
-
-                      {question.options.map((opt, optIndex) => {
-                        const letter = String.fromCharCode(65 + optIndex);
-                        return (
-                          <div
-                            key={opt.uid}
-                            className={`flex items-center gap-2.5 rounded-xl border p-2 transition ${
-                              opt.is_correct
-                                ? 'border-emerald-500/45 bg-emerald-500/8'
-                                : 'border-white/8 bg-[#131722]'
-                            }`}
-                          >
-                            <button
-                              type="button"
-                              onClick={() =>
-                                selectSingleCorrectOption(qIndex, optIndex)
-                              }
-                              title="Marcar como respuesta correcta única"
-                              className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full border font-mono text-xs font-bold transition ${
-                                opt.is_correct
-                                  ? 'border-emerald-400 bg-emerald-500 text-zinc-950'
-                                  : 'border-white/20 bg-[#0C0E15] text-zinc-400 hover:border-white/40'
-                              }`}
-                            >
-                              {opt.is_correct ? (
-                                <CheckCircle2 className="h-4 w-4" />
-                              ) : (
-                                letter
-                              )}
-                            </button>
-
-                            <input
-                              type="text"
-                              placeholder={`Opción ${letter}...`}
-                              value={opt.label}
-                              onChange={(e) =>
-                                updateOptionLabel(
-                                  qIndex,
-                                  optIndex,
-                                  e.target.value
-                                )
-                              }
-                              className="flex-1 bg-transparent px-2 py-1 text-sm text-white placeholder-zinc-600 outline-none"
-                              required
-                            />
-
-                            {opt.is_correct && (
-                              <span className="hidden rounded-md bg-emerald-500/20 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-emerald-300 sm:inline">
-                                Correcta
-                              </span>
-                            )}
-
-                            <button
-                              type="button"
-                              onClick={() =>
-                                removeOptionFromQuestion(qIndex, optIndex)
-                              }
-                              disabled={question.options.length <= 2}
-                              title="Quitar opción (mínimo 2)"
-                              className="rounded-lg p-1.5 text-zinc-500 transition hover:text-red-300 disabled:opacity-25"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
-                        );
-                      })}
-                    </div>
+                    <QuestionConfigEditor
+                      question={question}
+                      onChange={(nextQ) => updateQuestion(qIndex, nextQ)}
+                    />
                   </div>
                 ))}
 
