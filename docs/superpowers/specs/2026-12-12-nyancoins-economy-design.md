@@ -2,7 +2,7 @@
 
 **Fecha:** 2026-12-12
 **Proyecto:** Aula en Vivo (UNAM)
-**Estado:** Pendiente de aprobación (revisado por builder check)
+**Estado:** Aprobado (con ajustes de privacidad en buscador, animación de abono y gráfica de nyancoins en resultados)
 
 ---
 
@@ -33,6 +33,7 @@ Motivar la participación en los quizzes en vivo con una moneda propia de la pla
 - Pagar dos veces la misma entrega (doble envío, reintentos o volver a correr el backfill).
 - Perder el historial cuando el profesor borra un quiz, una sesión o una materia.
 - Permitir que el navegador lea o escriba directamente saldos o movimientos (todo pasa por Route Handlers con `service_role`).
+- Exponer el `account_number` (número de cuenta) de otros estudiantes en el buscador de transferencias o en respuestas de la API del estudiante (para evitar que alguien inicie sesión con la cuenta de otro alumno).
 
 ## 3. Estado actual relevante
 
@@ -65,7 +66,7 @@ Motivar la participación en los quizzes en vivo con una moneda propia de la pla
 | Elegibilidad | Solo entregas de `quiz_submissions` (que, por construcción, son en vivo). Repaso nunca paga. |
 | Cambiar `coins_per_correct` después | No recalcula pagos ya hechos; aplica a entregas futuras. |
 | Retroactivo | Al activar, se paga cada entrega existente con el `coins_per_correct` del quiz (10 por defecto). Entregas sin `question_scores` usan `correct_count × coins_per_correct`. |
-| Transferencia entre estudiantes | Se descuenta del emisor y se abona al receptor. Destinatario: **cualquier estudiante registrado** *(decisión del builder: no se especificó restricción por grupo)*; no a sí mismo ni a profesores. Monto entero `> 0` y `<=` saldo. Sin límites ni reversiones. Nota opcional (máx. 140 caracteres). |
+| Transferencia entre estudiantes | Se descuenta del emisor y se abona al receptor. Destinatario: cualquier estudiante registrado (buscable por nombre; el buscador muestra **únicamente nombre completo y grupo registrado**, **nunca** el número de cuenta); no a sí mismo ni a profesores. Monto entero `> 0` y `<=` saldo. Sin límites ni reversiones. Nota opcional (máx. 140 caracteres). |
 | Regalo del profesor | El profesor **no tiene saldo**: regalar crea monedas en la cuenta del estudiante. Destino: un estudiante o **todos los estudiantes de un grupo** *(decisión del builder, por comodidad en clase)*. Monto entero `1–100 000` por estudiante. Nota obligatoria. Sin descuentos. |
 | Roles | Solo los estudiantes tienen billetera. El profesor no aparece como destinatario. |
 
@@ -96,7 +97,7 @@ Motivar la participación en los quizzes en vivo con una moneda propia de la pla
 |---|---|---|
 | `submit` (existente) | estudiante | Después de insertar la entrega, llama a `nyancoin_award_submission`. Un fallo del pago **no** rompe la entrega (se registra en el log; el backfill/RPC es idempotente). Responde con `nyancoins_earned`. |
 | `GET /api/economy/wallet?cursor=` | estudiante | Saldo, totales e historial paginado (20 por página, cursor `created_at`). Totales: **Ganado en quizzes** (`quiz_reward`), **Regalos recibidos** (`professor_gift` + `transfer_in`), **Enviado** (`transfer_out`) y, en el futuro, **Gastado** (`purchase`). *(Decisión del builder.)* |
-| `GET /api/economy/recipients?q=` | estudiante | Busca estudiantes por número de cuenta o nombre (máx. 10, sin incluirse a sí mismo). Devuelve solo nombre, cuenta y grupo. |
+| `GET /api/economy/recipients?q=` | estudiante | Busca estudiantes por nombre (máx. 10, sin incluirse a sí mismo). Devuelve **únicamente** `id`, `full_name` y `group_code` (**nunca** `account_number`). |
 | `POST /api/economy/transfer` | estudiante | `{ to_student_id, amount, note? }` → RPC `nyancoin_transfer`. |
 | `GET /api/profesor/economy/students?group=&q=` | profesor | Estudiantes con su saldo (los que no tienen billetera aparecen con 0). "Grupo" significa siempre `users.group_code` del estudiante, tanto en el filtro como en el regalo por grupo; las opciones son los valores distintos existentes. *(Decisión del builder.)* |
 | `GET /api/profesor/economy/transactions?student=&kind=&from=&to=&cursor=` | profesor | Libro mayor global paginado. |
@@ -106,10 +107,13 @@ Motivar la participación en los quizzes en vivo con una moneda propia de la pla
 ## 8. Interfaz
 
 - **Navegación:** en `DashboardBranchedNav`, el estudiante ve una sección "Banco" (`/banco`) y el profesor ve "Banco de nyancoins" (`/profesor/banco`) dentro de "Herramientas docentes".
-- **`/banco` (estudiante):** mismo esqueleto 2/5 + 3/5 de Materias. El contenido muestra el saldo con la tipografía editorial del número de semestre (`text-6xl font-bold tracking-tighter`) junto a la moneda animada, los totales y el botón negro "Transferir". Debajo va el historial con fecha (zona horaria de México), concepto, detalle y monto `+`/`−`, más "Ver más". El modal de transferencia sigue el estilo de los modales existentes (buscador, monto, nota, confirmación y error en línea).
+- **`/banco` (estudiante):** mismo esqueleto 2/5 + 3/5 de Materias. El contenido muestra el saldo con la tipografía editorial del número de semestre (`text-6xl font-bold tracking-tighter`) junto a la moneda animada, los totales por categoría (Ganado en quizzes, Regalos recibidos, Transferencias enviadas) y el botón negro "Transferir". Debajo va el historial con fecha (zona horaria de México), categoría, concepto, detalle y monto con **ganancias/ingresos en verde** (`+`) y **transferencias enviadas/egresos en rojo** (`−`), más "Ver más". El modal de transferencia sigue el estilo de los modales existentes (buscador por nombre que muestra solo nombre y grupo —sin número de cuenta—, monto, nota opcional, confirmación y error en línea).
 - **`/profesor/banco`:** mismo esqueleto. Dos pestañas, "Saldos" (tabla con filtro por grupo y búsqueda) y "Movimientos" (libro mayor con filtros), más un botón "Regalar nyancoins" (a un estudiante o a un grupo completo).
 - **Editor de quiz:** campo "Nyancoins por respuesta correcta" junto al tiempo límite, con atajos (5 / 10 / 20 / 50) en el mismo estilo que los atajos de tiempo.
-- **Resultados del estudiante (`QuizResultsDashboard`):** el endpoint `results` agrega `personal.nyancoins_earned`, buscando el `quiz_reward` por `source_submission_id`, para que sobreviva a recargas. Se muestra una insignia "+N nyancoins" con animación "pop" en `student_live` y una versión estática ("Ganaste N nyancoins en vivo") en `student_review`. No aparece en `projector` ni en `control_compact`. *(Decisión del builder.)*
+- **Resultados del estudiante y del grupo (`QuizResultsDashboard`):**
+  - El endpoint `results` agrega `personal.nyancoins_earned` (buscando el `quiz_reward` por `source_submission_id`) y `personal.current_balance` (saldo actual del estudiante) para el estudiante, además de estadísticas grupales de economía del quiz (`nyancoins_stats`: total otorgado en el quiz, promedio por participante, máximo, y desglose por pregunta de nyancoins otorgadas).
+  - En `student_live` (cuando `nyancoins_earned > 0`), se muestra una **animación de cómo se agregan las nyancoins a su cuenta** (contador animado pasando de `saldo anterior` → `saldo nuevo` con monedas/badge "+N nyancoins"). En `student_review`, se muestra un resumen estático ("Ganaste N nyancoins en vivo").
+  - Se incluye una **gráfica adicional de nyancoins ganadas en ese quiz** en los resultados (tanto en vistas de estudiante como de proyector/control): en vista de estudiante muestra el desglose visual de nyancoins ganadas por pregunta (barra por pregunta comparada contra el máximo `coins_per_correct`) y total ganado; en vista grupal muestra las nyancoins totales otorgadas en el quiz y la barra de nyancoins promedio/otorgadas por pregunta.
 - **`NyancoinIcon` (`src/components/brand/NyancoinIcon.tsx`):** SVG de 128×128 con la misma convención de trazo y relleno que `ShiroLogo`. Moneda circular con canto 3D, la cara de Shiro (ojos curvos, nariz y boca `:3`, bigotes) acuñada al centro y orejas piramidales sobresaliendo del borde. Capas `data-part`: `rim`, `edge`, `face-plate`, `ear-left`, `ear-right`, `face`, `shine`. Props: `interactive`, `animate?: 'spin' | 'pop' | 'none'`, `title`. Animaciones CSS en `globals.css` (giro en Y al hacer hover, destello, pop) con `prefers-reduced-motion`.
 
 ## 9. Verificación
