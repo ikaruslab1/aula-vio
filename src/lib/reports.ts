@@ -101,9 +101,7 @@ export async function computeStudentReports(
 
   let subsQuery = supabase
     .from('quiz_submissions')
-    .select(
-      'student_id, session_id, earned_points, correct_count, total_questions, score_percentage, elapsed_ms'
-    )
+    .select('*')
     .in('student_id', studentIds);
 
   let msgsQuery = supabase

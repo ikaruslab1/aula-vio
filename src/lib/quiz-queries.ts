@@ -128,7 +128,7 @@ export async function buildQuizResultsDashboard(params: {
       '*, users(id, first_name, paternal_surname, maternal_surname, group_code)'
     )
     .eq('quiz_id', quiz.id)
-    .order('earned_points', { ascending: false })
+    .order('correct_count', { ascending: false })
     .order('elapsed_ms', { ascending: true })
     .order('submitted_at', { ascending: true })
     .returns<SubmissionWithUser[]>();

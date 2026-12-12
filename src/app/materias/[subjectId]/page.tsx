@@ -52,7 +52,7 @@ export default async function SubjectDetailPage({ params }: PageProps) {
       .returns<SubjectRow[]>(),
     supabase
       .from('sessions')
-      .select('*, session_resources(*), quizzes(id)')
+      .select('*, session_resources(*), quizzes!quizzes_session_id_fkey(id)')
       .eq('subject_id', subjectId)
       .order('session_date', { ascending: true })
       .order('start_time', { ascending: true })

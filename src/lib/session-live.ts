@@ -346,7 +346,7 @@ export async function buildLiveSessionSnapshot(params: {
       .returns<SessionResourceRow[]>(),
     supabase
       .from('quizzes')
-      .select('*, quiz_questions(id, question_type)')
+      .select('*, quiz_questions(*)')
       .eq('session_id', reconciledSession.id)
       .order('after_slide_index', { ascending: true })
       .order('sort_order', { ascending: true })
@@ -456,7 +456,7 @@ export async function loadLiveSessionPageBootstrap(params: {
       .returns<SessionResourceRow[]>(),
     supabase
       .from('quizzes')
-      .select('*, quiz_questions(id, question_type)')
+      .select('*, quiz_questions(*)')
       .eq('session_id', sessionId)
       .order('after_slide_index', { ascending: true })
       .order('sort_order', { ascending: true })
