@@ -95,6 +95,7 @@ export interface QuizRow {
   after_slide_index: number;
   title: string;
   time_limit_seconds: number;
+  coins_per_correct?: number;
   sort_order: number;
   was_triggered: boolean;
   created_at: string;
@@ -265,6 +266,8 @@ export interface QuestionBreakdownStat {
   partial_percentage: number;
   incorrect_percentage: number;
   average_score_percentage: number;
+  average_nyancoins?: number;
+  total_nyancoins?: number;
 }
 
 export interface PersonalQuestionReview {
@@ -273,6 +276,7 @@ export interface PersonalQuestionReview {
   prompt: string;
   sort_order: number;
   score: number; // 0..1
+  nyancoins_earned?: number;
   selected_option_id: string | null;
   selected_option_label: string | null;
   correct_option_id: string;
@@ -290,7 +294,17 @@ export interface PersonalQuizSummary {
   score_percentage: number;
   elapsed_ms: number | null;
   submitted_at: string | null;
+  nyancoins_earned?: number;
+  current_balance?: number;
   questions: PersonalQuestionReview[];
+}
+
+export interface NyancoinQuizStats {
+  coins_per_correct: number;
+  max_possible_per_student: number;
+  total_awarded: number;
+  average_awarded: number;
+  max_awarded: number;
 }
 
 export interface QuizResultsDashboardData {
@@ -305,7 +319,64 @@ export interface QuizResultsDashboardData {
   group_incorrect_percentage: number;
   top_three: LeaderboardEntry[];
   question_breakdown: QuestionBreakdownStat[];
+  nyancoins_stats?: NyancoinQuizStats;
   personal: PersonalQuizSummary | null; // null en proyector o profesor
+}
+
+// ============================================================================
+// Economía de Nyancoins (Banco y transferencias)
+// ============================================================================
+export type NyancoinTransactionKind =
+  | 'quiz_reward'
+  | 'transfer_out'
+  | 'transfer_in'
+  | 'professor_gift'
+  | 'purchase';
+
+export interface NyancoinWalletTotals {
+  quiz_earned: number;
+  gifts_received: number;
+  transfers_sent: number;
+  spent: number;
+}
+
+export interface NyancoinTransactionView {
+  id: string;
+  student_id: string;
+  student_name?: string;
+  student_group?: string;
+  student_account_number?: string; // Solo presente en endpoints del profesor
+  amount: number;
+  kind: NyancoinTransactionKind;
+  note: string | null;
+  metadata: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface NyancoinWalletPageData {
+  balance: number;
+  totals: NyancoinWalletTotals;
+  transactions: NyancoinTransactionView[];
+  next_cursor: string | null;
+}
+
+/**
+ * Candidato visible en el buscador de transferencias para estudiantes.
+ * PRIVACIDAD: nunca incluye `account_number`.
+ */
+export interface RecipientCandidate {
+  id: string;
+  full_name: string;
+  group_code: string;
+}
+
+export interface ProfessorStudentBalance {
+  student_id: string;
+  account_number: string;
+  full_name: string;
+  group_code: string;
+  balance: number;
+  updated_at: string | null;
 }
 
 // ============================================================================

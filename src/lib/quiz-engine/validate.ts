@@ -692,6 +692,7 @@ export function validateQuizPayload(body: {
   title?: unknown;
   after_slide_index?: unknown;
   time_limit_seconds?: unknown;
+  coins_per_correct?: unknown;
   sort_order?: unknown;
   questions?: unknown;
 }):
@@ -700,6 +701,7 @@ export function validateQuizPayload(body: {
       title: string;
       after_slide_index: number;
       time_limit_seconds: number;
+      coins_per_correct: number;
       sort_order: number;
       questions: ValidatedQuestionInput[];
     }
@@ -707,6 +709,10 @@ export function validateQuizPayload(body: {
   const title = typeof body.title === 'string' ? body.title.trim() : '';
   const afterSlideIndex = Number(body.after_slide_index);
   const timeLimitSeconds = Number(body.time_limit_seconds);
+  const coinsPerCorrect =
+    body.coins_per_correct === undefined || body.coins_per_correct === null
+      ? 10
+      : Number(body.coins_per_correct);
   const sortOrder =
     body.sort_order !== undefined ? Number(body.sort_order) || 0 : 0;
 
@@ -729,6 +735,17 @@ export function validateQuizPayload(body: {
     return {
       valid: false,
       error: 'El tiempo límite global debe estar entre 5 y 3600 segundos.',
+    };
+  }
+
+  if (
+    !Number.isInteger(coinsPerCorrect) ||
+    coinsPerCorrect < 0 ||
+    coinsPerCorrect > 1000
+  ) {
+    return {
+      valid: false,
+      error: 'Las nyancoins por respuesta correcta deben ser un entero entre 0 y 1000.',
     };
   }
 
@@ -760,6 +777,7 @@ export function validateQuizPayload(body: {
     title,
     after_slide_index: afterSlideIndex,
     time_limit_seconds: timeLimitSeconds,
+    coins_per_correct: coinsPerCorrect,
     sort_order: sortOrder,
     questions,
   };

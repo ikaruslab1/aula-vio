@@ -50,6 +50,7 @@ export async function POST(request: Request, context: RouteContext) {
         p_time_limit_seconds: validation.time_limit_seconds,
         p_sort_order: validation.sort_order,
         p_questions: validation.questions,
+        p_coins_per_correct: validation.coins_per_correct,
       }
     );
 

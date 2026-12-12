@@ -1,5 +1,12 @@
 import assert from 'node:assert/strict';
 import { createClient } from '@supabase/supabase-js';
+import {
+  computeQuestionCoins,
+  computeQuizReward,
+  normalizeTransferNote,
+  validateGiftNote,
+} from '../src/lib/economy/reward.ts';
+import { validateQuizPayload } from '../src/lib/quiz-engine/validate.ts';
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -16,7 +23,59 @@ const supabase = createClient(supabaseUrl, serviceKey, {
 
 const TEST_ACCOUNTS = ['999999901', '999999902'] as const;
 
+async function runUnitChecks() {
+  // Fórmula TS por pregunta
+  assert.equal(computeQuestionCoins(1, 10), 10);
+  assert.equal(computeQuestionCoins(0.5, 10), 5);
+  assert.equal(computeQuestionCoins(0.33, 10), 3);
+  assert.equal(computeQuestionCoins(0, 10), 0);
+  assert.equal(computeQuestionCoins(-0.2, 10), 0);
+  assert.equal(computeQuestionCoins(1, 0), 0);
+
+  // Fórmula TS de quiz (paridad exacta con SQL)
+  const r1 = computeQuizReward({ q1: 1, q2: 0.5, q3: 0.33, q4: 0 }, 10);
+  assert.equal(r1.totalCoins, 18);
+  assert.equal(r1.correctCount, 1);
+  assert.equal(r1.partialCount, 2);
+
+  // Fallback pre-0005
+  const rFallback = computeQuizReward({}, 10, 2);
+  assert.equal(rFallback.totalCoins, 20);
+  assert.equal(rFallback.correctCount, 2);
+  assert.equal(rFallback.partialCount, 0);
+
+  // Notas
+  assert.equal(normalizeTransferNote('   '), null);
+  assert.equal(normalizeTransferNote(' Hola '), 'Hola');
+  assert.equal(validateGiftNote('   ').valid, false);
+  assert.equal(validateGiftNote(' Buen trabajo ').valid, true);
+
+  // Validación de payload de quiz
+  const basePayload = {
+    title: 'Quiz Test',
+    after_slide_index: 1,
+    time_limit_seconds: 60,
+    questions: [
+      { prompt: 'P1', question_type: 'true_false', config: { correct_value: true } },
+    ],
+  };
+  const vDefault = validateQuizPayload(basePayload);
+  assert.equal(vDefault.valid, true);
+  if (vDefault.valid) assert.equal(vDefault.coins_per_correct, 10);
+
+  const vCustom = validateQuizPayload({ ...basePayload, coins_per_correct: 25 });
+  assert.equal(vCustom.valid, true);
+  if (vCustom.valid) assert.equal(vCustom.coins_per_correct, 25);
+
+  const vNeg = validateQuizPayload({ ...basePayload, coins_per_correct: -1 });
+  assert.equal(vNeg.valid, false);
+
+  const vTooHigh = validateQuizPayload({ ...basePayload, coins_per_correct: 1001 });
+  assert.equal(vTooHigh.valid, false);
+}
+
 async function main() {
+  await runUnitChecks();
   let subjectId: string | null = null;
   let studentAId: string | null = null;
   let studentBId: string | null = null;
