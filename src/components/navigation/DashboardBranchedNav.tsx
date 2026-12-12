@@ -2,7 +2,7 @@
 
 import { useMemo } from 'react';
 import { useRouter } from 'next/navigation';
-import { BarChart3, Layers, Users } from 'lucide-react';
+import { BarChart3, Coins, Layers, Users } from 'lucide-react';
 import { useAuthTransition } from '@/components/transitions/AuthTransitionProvider';
 import BranchedMenu, {
   type BranchedMenuItem,
@@ -58,6 +58,22 @@ export function DashboardBranchedNav({
             label: 'Historial y calificaciones',
             icon: <BarChart3 className="h-3.5 w-3.5" />,
           },
+          {
+            value: '/profesor/banco',
+            label: 'Banco de nyancoins',
+            icon: <Coins className="h-3.5 w-3.5" />,
+          },
+        ],
+      });
+    } else {
+      sections.push({
+        label: 'Economía',
+        children: [
+          {
+            value: '/banco',
+            label: 'Banco de nyancoins',
+            icon: <Coins className="h-3.5 w-3.5" />,
+          },
         ],
       });
     }
@@ -68,7 +84,7 @@ export function DashboardBranchedNav({
   return (
     <BranchedMenu
       items={items}
-      defaultOpen={isProfessor ? [0, 1] : [0]}
+      defaultOpen={[0, 1]}
       defaultActive={activePath}
       onSelect={(value) => {
         if (value && value !== activePath) {
