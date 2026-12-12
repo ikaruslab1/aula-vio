@@ -399,6 +399,18 @@ async function main() {
     assert.ok(profLedger.transactions.length >= 3);
     assert.equal(profLedger.transactions[0].student_id, studentAId);
 
+    // 11. Regresión cursor con microsegundos (regalo grupal comparte created_at)
+    const ledgerPage1 = await fetchProfessorLedgerPage(supabase, { kind: 'professor_gift', limit: 1 });
+    assert.equal(ledgerPage1.transactions.length, 1);
+    assert.ok(ledgerPage1.next_cursor, 'Debe existir segunda página de regalos grupales');
+    const ledgerPage2 = await fetchProfessorLedgerPage(supabase, {
+      kind: 'professor_gift',
+      limit: 1,
+      cursor: ledgerPage1.next_cursor,
+    });
+    assert.equal(ledgerPage2.transactions.length, 1, 'No debe saltarse filas con mismo created_at');
+    assert.notEqual(ledgerPage2.transactions[0].id, ledgerPage1.transactions[0].id);
+
     console.log('PASS: Todas las verificaciones SQL, RPC y API de economía pasaron en vivo.');
   } finally {
     if (subjectId) {

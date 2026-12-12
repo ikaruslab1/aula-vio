@@ -170,12 +170,67 @@ export async function buildQuizResultsDashboard(params: {
         )
       : 0;
 
-  const coinsPerCorrect = Math.max(0, Number(quiz.coins_per_correct ?? 10) || 0);
+  const currentCoinsPerCorrect = Math.max(
+    0,
+    Number(quiz.coins_per_correct ?? 10) || 0
+  );
+
+  // Consultar recompensas reales acreditadas en el ledger + saldo del estudiante en paralelo
+  // antes de calcular desglose para respetar el coins_per_correct congelado al momento del pago.
+  const submissionIds = submissions.map((s) => s.id);
+  const [rewardsRes, walletRes] = await Promise.all([
+    submissionIds.length > 0
+      ? supabase
+          .from('nyancoin_transactions')
+          .select('source_submission_id, amount, metadata')
+          .eq('kind', 'quiz_reward')
+          .in('source_submission_id', submissionIds)
+          .returns<
+            Array<{
+              source_submission_id: string | null;
+              amount: number;
+              metadata: Record<string, unknown> | null;
+            }>
+          >()
+      : Promise.resolve({
+          data: [] as Array<{
+            source_submission_id: string | null;
+            amount: number;
+            metadata: Record<string, unknown> | null;
+          }>,
+        }),
+    studentId
+      ? supabase
+          .from('nyancoin_wallets')
+          .select('balance')
+          .eq('student_id', studentId)
+          .maybeSingle<{ balance: number }>()
+      : Promise.resolve({ data: null as { balance: number } | null }),
+  ]);
+
+  const awardedBySubmission = new Map<string, number>();
+  const paidCoinsPerCorrectBySubmission = new Map<string, number>();
+  for (const row of rewardsRes.data ?? []) {
+    if (row.source_submission_id) {
+      awardedBySubmission.set(row.source_submission_id, Number(row.amount) || 0);
+      const rawPaidRate = Number(row.metadata?.coins_per_correct);
+      if (Number.isFinite(rawPaidRate) && rawPaidRate >= 0) {
+        paidCoinsPerCorrectBySubmission.set(
+          row.source_submission_id,
+          Math.floor(rawPaidRate)
+        );
+      }
+    }
+  }
+
+  // Si existen pagos en el ledger, usar la tasa congelada de ese pago para la estadística del quiz
+  const firstPaidRate = paidCoinsPerCorrectBySubmission.values().next().value;
+  const effectiveQuizCoinsPerCorrect =
+    typeof firstPaidRate === 'number' ? firstPaidRate : currentCoinsPerCorrect;
 
   let groupTotalEarnedPoints = 0;
   let groupTotalCorrect = 0;
   let groupTotalIncorrect = 0;
-  const computedCoinsBySubmission = new Map<string, number>();
 
   const questionBreakdown: QuestionBreakdownStat[] = quiz.questions.map((q) => {
     const qType = q.question_type ?? 'single_choice';
@@ -198,12 +253,12 @@ export async function buildQuizResultsDashboard(params: {
           ? Math.min(1, Math.max(0, storedScore))
           : gradeQuestion(q, sub.answers?.[q.id]).score;
 
-      const qCoins = computeQuestionCoins(score, coinsPerCorrect);
+      const subAwarded = awardedBySubmission.get(sub.id) ?? 0;
+      const subRate =
+        paidCoinsPerCorrectBySubmission.get(sub.id) ??
+        (subAwarded > 0 ? effectiveQuizCoinsPerCorrect : 0);
+      const qCoins = subAwarded > 0 ? computeQuestionCoins(score, subRate) : 0;
       qCoinsSum += qCoins;
-      computedCoinsBySubmission.set(
-        sub.id,
-        (computedCoinsBySubmission.get(sub.id) ?? 0) + qCoins
-      );
 
       qScoreSum += score;
       if (score >= 1) {
@@ -254,47 +309,18 @@ export async function buildQuizResultsDashboard(params: {
     };
   });
 
-  // Consultar recompensas reales acreditadas en el ledger + saldo del estudiante en paralelo
-  const submissionIds = submissions.map((s) => s.id);
-  const [rewardsRes, walletRes] = await Promise.all([
-    submissionIds.length > 0
-      ? supabase
-          .from('nyancoin_transactions')
-          .select('source_submission_id, amount')
-          .eq('kind', 'quiz_reward')
-          .in('source_submission_id', submissionIds)
-          .returns<Array<{ source_submission_id: string | null; amount: number }>>()
-      : Promise.resolve({ data: [] as Array<{ source_submission_id: string | null; amount: number }> }),
-    studentId
-      ? supabase
-          .from('nyancoin_wallets')
-          .select('balance')
-          .eq('student_id', studentId)
-          .maybeSingle<{ balance: number }>()
-      : Promise.resolve({ data: null as { balance: number } | null }),
-  ]);
-
-  const awardedBySubmission = new Map<string, number>();
-  for (const row of rewardsRes.data ?? []) {
-    if (row.source_submission_id) {
-      awardedBySubmission.set(row.source_submission_id, Number(row.amount) || 0);
-    }
-  }
-
   let totalAwarded = 0;
   let maxAwarded = 0;
   for (const sub of submissions) {
-    const coins =
-      awardedBySubmission.get(sub.id) ??
-      computedCoinsBySubmission.get(sub.id) ??
-      0;
+    const coins = awardedBySubmission.get(sub.id) ?? 0;
     totalAwarded += coins;
     if (coins > maxAwarded) maxAwarded = coins;
   }
 
   const nyancoinsStats: NyancoinQuizStats = {
-    coins_per_correct: coinsPerCorrect,
-    max_possible_per_student: coinsPerCorrect * quiz.questions.length,
+    coins_per_correct: effectiveQuizCoinsPerCorrect,
+    max_possible_per_student:
+      effectiveQuizCoinsPerCorrect * quiz.questions.length,
     total_awarded: totalAwarded,
     average_awarded:
       totalSubmissions > 0
@@ -317,6 +343,12 @@ export async function buildQuizResultsDashboard(params: {
   let personal: PersonalQuizSummary | null = null;
   if (studentId) {
     const ownSub = submissions.find((s) => s.student_id === studentId) ?? null;
+    const ownCoinsEarned = ownSub
+      ? awardedBySubmission.get(ownSub.id) ?? 0
+      : 0;
+    const ownPaidRate = ownSub
+      ? paidCoinsPerCorrectBySubmission.get(ownSub.id) ?? 0
+      : 0;
 
     const personalQuestions: PersonalQuestionReview[] = quiz.questions.map(
       (q) => {
@@ -327,16 +359,13 @@ export async function buildQuizResultsDashboard(params: {
         );
         return {
           ...review,
-          nyancoins_earned: ownSub
-            ? computeQuestionCoins(review.score, coinsPerCorrect)
-            : 0,
+          nyancoins_earned:
+            ownSub && ownCoinsEarned > 0
+              ? computeQuestionCoins(review.score, ownPaidRate)
+              : 0,
         };
       }
     );
-
-    const ownCoinsEarned = ownSub
-      ? awardedBySubmission.get(ownSub.id) ?? 0
-      : 0;
 
     personal = {
       participated: Boolean(ownSub),
@@ -359,7 +388,7 @@ export async function buildQuizResultsDashboard(params: {
       after_slide_index: quiz.after_slide_index,
       title: quiz.title,
       time_limit_seconds: quiz.time_limit_seconds,
-      coins_per_correct: coinsPerCorrect,
+      coins_per_correct: currentCoinsPerCorrect,
       sort_order: quiz.sort_order,
       was_triggered: quiz.was_triggered,
       created_at: quiz.created_at,

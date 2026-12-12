@@ -43,6 +43,9 @@ interface RawTransactionRow {
     | null;
 }
 
+const ISO_TIMESTAMP_REGEX =
+  /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:?\d{2})$/i;
+
 export function isValidUuid(value: unknown): value is string {
   return typeof value === 'string' && UUID_REGEX.test(value.trim());
 }
@@ -56,10 +59,10 @@ export function parseCompositeCursor(
   const createdAt = cursor.slice(0, idx).trim();
   const id = cursor.slice(idx + 1).trim();
   if (!isValidUuid(id)) return null;
-  const parsed = Date.parse(createdAt);
-  if (Number.isNaN(parsed)) return null;
-  // Re-serializar ISO limpio para evitar caracteres inesperados en el filtro `.or()`
-  return { createdAt: new Date(parsed).toISOString(), id };
+  if (!ISO_TIMESTAMP_REGEX.test(createdAt)) return null;
+  if (Number.isNaN(Date.parse(createdAt))) return null;
+  // Conservar precisión de microsegundos de PostgreSQL sin truncar a milisegundos
+  return { createdAt, id };
 }
 
 export function buildCompositeCursor(row: {
